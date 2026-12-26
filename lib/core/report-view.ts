@@ -71,6 +71,11 @@ function eventDetails(event: Evidence): Field[] {
         ['Argument count', String(event.payload.argumentCount)],
       ];
     case 'exception':
+      if (event.payload.type === 'resource-load')
+        return [
+          ['Type', 'Resource load failure'],
+          ['Resource', event.payload.resource],
+        ];
       return [
         ['Type', words(event.payload.type)],
         ['Category', event.payload.category ?? unavailable],
@@ -89,9 +94,17 @@ function eventDetails(event: Evidence): Field[] {
       ];
     case 'request':
       return [
-        ['Method', event.payload.method],
+        [
+          'Method',
+          event.payload.method === 'other' ? unavailable : event.payload.method,
+        ],
         ['Resource', words(event.payload.resource)],
-        ['Outcome', event.payload.outcome],
+        [
+          'Outcome',
+          event.source === 'page' && event.payload.outcome === 'http'
+            ? 'HTTP error'
+            : event.payload.outcome,
+        ],
         ['HTTP status', valueOrUnavailable(event.payload.status)],
         ['Duration', valueOrUnavailable(event.payload.durationMs, ' ms')],
         ...(event.payload.failure
@@ -138,4 +151,4 @@ export const timelineColumns = [
 ];
 export const noCoverageGaps = 'No capture gaps were recorded.';
 export const captureScope =
-  'Records structural console and error data, interactions, and navigation from one top-level tab on one origin. Screenshots are limited to the BugTrace fixture. Network capture is deferred.';
+  'Records console activity, webpage errors, failed fetch and XMLHttpRequest calls, interactions, and navigation from one top-level tab. Screenshots are limited to the BugTrace fixture.';

@@ -67,12 +67,14 @@ export default defineUnlistedScript(() => {
         (event) => {
           if (!(event instanceof CustomEvent)) return;
           const detail: unknown = event.detail;
-          if (typeof detail !== 'string' || detail.length > 160) return;
+          if (typeof detail !== 'string' || detail.length > 224) return;
           try {
             const entry = bridgeEntry.safeParse(JSON.parse(detail));
             if (
               entry.success &&
-              (entry.data.kind === 'console' || entry.data.kind === 'exception')
+              (entry.data.kind === 'console' ||
+                entry.data.kind === 'exception' ||
+                entry.data.kind === 'request')
             )
               offer(entry.data);
           } catch {

@@ -35,15 +35,16 @@ npm run fixture
 ```
 
 1. Open the [BugTrace fixture](http://127.0.0.1:43117/bugtrace-fixture) and start recording.
-2. Click **Console log**, **Throw error**, and **Reject promise**.
+2. Click **Console log**, **Throw error**, **Reject promise**, and **Run network cases**. Wait for **Network cases complete**.
 3. To attach a screenshot, reopen the BugTrace popup while the fixture is active, then choose **Capture fixture**. Review the visible viewport and choose **Attach screenshot** or **Discard**. Keep the fixture in a regular Chrome tab and clear sensitive content first.
-4. Choose **Stop recording**, then **View reports**. The timeline should include the button interactions, a **Console** event, and two **Exception** events. If you attached the preview, the report also shows the screenshot.
+4. Choose **Stop recording**, then **View reports**. The timeline should include the button interactions, a **Console** event, two **Exception** events, and **Request** entries for the HTTP and connection failures. If you attached the preview, the report also shows the screenshot.
 5. Set **Event kind** to **Exception** to check the two error entries. Export HTML and open the downloaded file to verify that the full timeline is available offline.
 
 ## Capture limits and local storage
 
 - Recording covers the top-level document and follows same-origin navigation. Closing the tab or navigating to a different origin ends the session and preserves saved evidence.
-- Console arguments and form values are excluded. Screenshots are opt-in and limited to the bundled fixture. Network capture is deferred.
+- The timeline shows console levels, uncaught JavaScript errors, unhandled promise rejections, and resource-load errors. Failed top-level page calls through fetch and XMLHttpRequest show elapsed time and an HTTP status when available. Use **Exception** or **Request** in the timeline filter.
+- Request URLs, headers, bodies, console arguments, exception text, and form values are excluded. Screenshots are opt-in and limited to the bundled fixture.
 - Reports stay in the current Chrome profile for up to 30 days, subject to limits of 25 reports and 50 MiB. Use **Delete report** for the open report or **Delete all reports** in local history.
 
 ## Run the automated checks

@@ -25,14 +25,20 @@ const consolePayload = z.strictObject({
   level: consoleLevel,
   argumentCount: count.max(255),
 });
-const exceptionPayload = z.strictObject({
-  type: z.enum(['uncaught', 'unhandled-rejection']),
-  category: z
-    .enum(['error', 'type', 'reference', 'syntax', 'range', 'other'])
-    .optional(),
-  line: count.optional(),
-  column: count.optional(),
-});
+const exceptionPayload = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.enum(['uncaught', 'unhandled-rejection']),
+    category: z
+      .enum(['error', 'type', 'reference', 'syntax', 'range', 'other'])
+      .optional(),
+    line: count.optional(),
+    column: count.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('resource-load'),
+    resource: z.enum(['script', 'stylesheet', 'image', 'media']),
+  }),
+]);
 const interactionPayload = z.strictObject({
   action: z.enum(['click', 'submit']),
   element: z.enum(['button', 'link', 'input', 'form', 'other']),
@@ -41,18 +47,19 @@ const navigationPayload = z.strictObject({
   type: z.enum(['full-document', 'same-document']),
   route: positive,
 });
+const requestMethod = z.enum([
+  'GET',
+  'POST',
+  'PUT',
+  'PATCH',
+  'DELETE',
+  'HEAD',
+  'OPTIONS',
+  'other',
+]);
 const requestPayload = z
   .strictObject({
-    method: z.enum([
-      'GET',
-      'POST',
-      'PUT',
-      'PATCH',
-      'DELETE',
-      'HEAD',
-      'OPTIONS',
-      'other',
-    ]),
+    method: requestMethod,
     resource: z.enum([
       'main_frame',
       'stylesheet',
@@ -60,6 +67,7 @@ const requestPayload = z
       'image',
       'font',
       'xmlhttprequest',
+      'fetch',
       'media',
       'other',
     ]),
@@ -74,6 +82,22 @@ const requestPayload = z
       (outcome !== 'failed' || status === null) &&
       (failure === undefined || outcome === 'failed'),
   );
+const pageRequestPayload = z.discriminatedUnion('outcome', [
+  z.strictObject({
+    method: requestMethod,
+    resource: z.enum(['fetch', 'xmlhttprequest']),
+    durationMs: count,
+    outcome: z.literal('http'),
+    status: z.int().min(400).max(599),
+  }),
+  z.strictObject({
+    method: requestMethod,
+    resource: z.enum(['fetch', 'xmlhttprequest']),
+    durationMs: count,
+    outcome: z.literal('failed'),
+    status: z.null(),
+  }),
+]);
 const screenshotPayload = z.strictObject({
   attachmentId: id,
   width: positive,
@@ -155,7 +179,7 @@ export const eventSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     ...fields,
     kind: z.literal('request'),
-    source: z.literal('browser'),
+    source: z.enum(['browser', 'page']),
     payload: requestPayload,
   }),
   z.strictObject({
@@ -176,6 +200,7 @@ export type Evidence = z.infer<typeof eventSchema>;
 export const bridgeEntry = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('console'), payload: consolePayload }),
   z.strictObject({ kind: z.literal('exception'), payload: exceptionPayload }),
+  z.strictObject({ kind: z.literal('request'), payload: pageRequestPayload }),
   z.strictObject({
     kind: z.literal('interaction'),
     payload: interactionPayload,
@@ -320,9 +345,12 @@ export function parseBatch(message: unknown) {
         typeof entry.kind === 'string' &&
         entry.kind.length <= 16 &&
         (!('payload' in entry) ||
-          (boundedObject(entry.payload, 4) &&
-            Object.values(entry.payload).every(
-              (value) =>
+          (boundedObject(entry.payload, entry.kind === 'request' ? 5 : 4) &&
+            Object.entries(entry.payload).every(
+              ([key, value]) =>
+                (entry.kind === 'request' &&
+                  key === 'status' &&
+                  value === null) ||
                 typeof value === 'number' ||
                 (typeof value === 'string' && value.length <= 24),
             ))),

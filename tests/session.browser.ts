@@ -884,8 +884,36 @@ test('BT-07 through BT-09 filter and export real evidence as local, inert files'
     );
     expect(request.postData()).toBe('synthetic-request-body-secret');
 
+    expect(
+      await fixture.evaluate(async () => {
+        const failed = await fetch('/unavailable?synthetic-api-secret');
+        const disconnected = await fetch('/disconnect').catch(
+          (error: unknown) => error instanceof TypeError,
+        );
+        const xhr = new XMLHttpRequest();
+        function send(path: string) {
+          return new Promise<number>((resolve) => {
+            xhr.open('POST', path);
+            xhr.addEventListener('loadend', () => resolve(xhr.status), {
+              once: true,
+            });
+            xhr.send('synthetic-xhr-body');
+          });
+        }
+        const xhrStatus = await send('/unavailable?synthetic-xhr-secret');
+        const xhrDisconnected = await send('/disconnect');
+        await new Promise<void>((resolve) => {
+          const img = new Image();
+          img.addEventListener('error', () => resolve(), { once: true });
+          img.src = '/synthetic-resource-secret';
+          document.body.append(img);
+        });
+        return [failed.status, disconnected, xhrStatus, xhrDisconnected];
+      }),
+    ).toEqual([503, true, 503, 0]);
+
     const committed = async () => (await app.status()).active?.eventCount;
-    await expect.poll(committed).toBeGreaterThanOrEqual(10);
+    await expect.poll(committed).toBeGreaterThanOrEqual(15);
     const beforeReload = await committed();
     await fixture.reload();
     await expect.poll(committed).toBeGreaterThan(beforeReload);
@@ -912,7 +940,53 @@ test('BT-07 through BT-09 filter and export real evidence as local, inert files'
         'navigation',
       ]),
     );
-    expect(saved.events.some((event) => event.kind === 'request')).toBe(false);
+    expect(
+      saved.events
+        .filter((event) => event.kind === 'request')
+        .map(({ source, payload }) => ({
+          source,
+          ...payload,
+        })),
+    ).toEqual([
+      {
+        source: 'page',
+        resource: 'fetch',
+        method: 'GET',
+        outcome: 'http',
+        status: 503,
+        durationMs: expect.any(Number),
+      },
+      {
+        source: 'page',
+        resource: 'fetch',
+        method: 'GET',
+        outcome: 'failed',
+        status: null,
+        durationMs: expect.any(Number),
+      },
+      {
+        source: 'page',
+        resource: 'xmlhttprequest',
+        method: 'POST',
+        outcome: 'http',
+        status: 503,
+        durationMs: expect.any(Number),
+      },
+      {
+        source: 'page',
+        resource: 'xmlhttprequest',
+        method: 'POST',
+        outcome: 'failed',
+        status: null,
+        durationMs: expect.any(Number),
+      },
+    ]);
+    expect(saved.events).toContainEqual(
+      expect.objectContaining({
+        kind: 'exception',
+        payload: { type: 'resource-load', resource: 'image' },
+      }),
+    );
     const storage = await app.ui.evaluate(async () => ({
       session: await chrome.storage.session.get(),
       local: await chrome.storage.local.get(),
@@ -928,7 +1002,7 @@ test('BT-07 through BT-09 filter and export real evidence as local, inert files'
     const filter = controls.getByLabel('Event kind');
     await filter.selectOption('exception');
     const timeline = controls.getByRole('table', { name: 'Timeline' });
-    await expect(timeline.locator('tbody tr')).toHaveCount(2);
+    await expect(timeline.locator('tbody tr')).toHaveCount(3);
     await expect(
       timeline.getByText('unhandled rejection', { exact: true }),
     ).toBeVisible();
@@ -939,9 +1013,8 @@ test('BT-07 through BT-09 filter and export real evidence as local, inert files'
       timeline.getByText('Unavailable', { exact: true }),
     ).toHaveCount(2);
     await filter.selectOption('request');
-    await expect(
-      controls.getByText('No events match this filter.'),
-    ).toBeVisible();
+    await expect(timeline.locator('tbody tr')).toHaveCount(4);
+    await expect(timeline.getByText('503', { exact: true })).toHaveCount(2);
     await filter.selectOption('all');
     const viewRows = await timeline.locator('tbody tr').allTextContents();
 
