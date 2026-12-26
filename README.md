@@ -8,7 +8,7 @@ BugTrace is currently available as an unpacked extension you build from this rep
 
 ### 1. Get the source and build
 
-Use desktop Google Chrome and Node.js 26.13.1 with npm. The repository pins the Node.js version in [`.node-version`](.node-version). You need access to the GitHub repository while it is private.
+Use desktop Google Chrome and Node.js 26.13.1 with npm. The repository pins the Node.js version in [`.node-version`](.node-version).
 
 If you have Git installed, run these commands in a terminal.
 
