@@ -211,7 +211,10 @@ for (const phase of ['feasibility', 'session'] as const) {
                 coverage: { 'worker-restart': null },
               },
             }
-          : { active: true, counts: { console: 1, start: 1 } },
+          : {
+              active: true,
+              counts: { console: (before.counts.console ?? 0) + 1, start: 1 },
+            },
       );
       expect((await status()).worker).not.toBe(before.worker);
     } finally {
