@@ -30,3 +30,5 @@ The [Phase 0 feasibility results](PHASE_0_FEASIBILITY.md) document the browser c
 The Phase 4 follow-up approved only the bundled secret-free loopback fixture in a single normal, non-split Chrome tab. Capture on arbitrary pages is deferred. See the [Phase 4 checks](PHASE_4_SCREENSHOT.md) and the [arbitrary-page feasibility gaps](PHASE_0_FEASIBILITY.md#phase-4-gate-follow-up).
 
 The proposed duration, storage and retention limits are initial defaults. The minimum Chrome version and final performance thresholds are outputs of the spike and measured verification. License selection is needed for public release and can wait until then.
+
+Phase 5 browser results, performance measurements, acceptance dispositions, and public release gates are tracked in [release verification](PHASE_5_RELEASE.md).

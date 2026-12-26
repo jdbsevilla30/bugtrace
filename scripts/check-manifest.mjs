@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const manifest = JSON.parse(
-  await readFile('.output/chrome-mv3/manifest.json', 'utf8'),
+  await readFile(process.argv[2] ?? '.output/chrome-mv3/manifest.json', 'utf8'),
 );
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.incognito, 'not_allowed');

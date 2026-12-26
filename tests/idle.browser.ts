@@ -13,10 +13,27 @@ interface Reply {
   error?: { message: string };
 }
 
-function browserPipe(input: Writable, output: Readable) {
+function browserPipe(
+  input: Writable,
+  output: Readable,
+  diagnostics: () => string,
+) {
   let sequence = 0;
   let buffer = '';
   const listeners = new Map<number, (reply: Reply) => void>();
+  let failure: string | undefined;
+  function disconnected(reason: string) {
+    failure ??= reason;
+    for (const listener of listeners.values()) {
+      listener({ error: { message: describeFailure() } });
+    }
+  }
+  function describeFailure() {
+    return [failure, diagnostics()].filter(Boolean).join('\n');
+  }
+  input.on('error', (error) => disconnected(error.message));
+  output.on('error', (error) => disconnected(error.message));
+  output.on('close', () => disconnected('Chrome debugging pipe closed'));
   output.setEncoding('utf8');
   output.on('data', (chunk: string) => {
     buffer += chunk;
@@ -32,9 +49,19 @@ function browserPipe(input: Writable, output: Readable) {
     ((method: string, params?: unknown) => {
       const id = ++sequence;
       return new Promise<unknown>((resolve, reject) => {
+        if (failure) {
+          reject(new Error(`${method}: ${describeFailure()}`));
+          return;
+        }
         const timer = setTimeout(() => {
           listeners.delete(id);
-          reject(new Error(`Timed out waiting for ${method}`));
+          reject(
+            new Error(
+              [`Timed out waiting for ${method}`, diagnostics()]
+                .filter(Boolean)
+                .join('\n'),
+            ),
+          );
         }, 7000);
         listeners.set(id, (reply) => {
           clearTimeout(timer);
@@ -68,16 +95,25 @@ for (const phase of ['feasibility', 'session'] as const) {
         '--no-default-browser-check',
         `--user-data-dir=${profile}`,
         ...(stable ? [] : ['--headless']),
+        // Match Playwright's default Chromium sandbox setting on the hosted
+        // Ubuntu runner. This direct process only visits synthetic fixtures.
+        ...(!stable && process.platform === 'linux' && process.env.CI
+          ? ['--no-sandbox']
+          : []),
         'about:blank',
       ],
-      { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] },
+      { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] },
     );
     const closed = once(browser, 'exit');
     const input = browser.stdio[3];
     const output = browser.stdio[4];
     if (!(input instanceof Writable) || !(output instanceof Readable))
       throw new Error('Chrome debugging pipe unavailable.');
-    const pipe = browserPipe(input, output);
+    let stderr = '';
+    browser.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr = (stderr + chunk).slice(-4000);
+    });
+    const pipe = browserPipe(input, output, () => stderr.trim());
     const send = pipe();
 
     try {
@@ -86,7 +122,7 @@ for (const phase of ['feasibility', 'session'] as const) {
       const { id } = await send('Extensions.loadUnpacked', {
         path: resolve(
           phase === 'session'
-            ? '.output/chrome-mv3'
+            ? (process.env.BUGTRACE_EXTENSION_PATH ?? '.output/chrome-mv3')
             : '.output/feasibility/chrome-mv3',
         ),
       });
