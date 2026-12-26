@@ -14,7 +14,19 @@ The unpacked build was tested in headed Chrome Stable 159.0.8154.113 and Playwri
 | Screenshot and review | Pass for the controlled fixture in both browsers. The PNG contained the expected viewport marker. Review accepted the stable image, rejected candidates after tab activation or reload, and refused capture with a synthetic sensitive field present. The probe stores no screenshot. |
 | Arbitrary-page screenshot identity | Unverified. Chrome's capture API returns a window viewport without a source tab or document ID. The fixture demonstrates the checks around capture and review. Production screenshot capture remains gated. |
 
-Network capture needs a scope decision. Keep the approved permissions and defer network evidence, or approve evaluation of explicitly requested per-site host access. The latter needs its own browser evidence and approval before it can change the product permission policy.
+## Optional per-site host access
+
+A disposable copy declared optional HTTP access for loopback only. The test invoked the Chrome action on the fixture, requested `http://127.0.0.1:43117/*` from an extension page with a user gesture, and accepted Chrome's native prompt. The following results matched in headed Chrome Stable and headed Playwright Chromium.
+
+| Check | Observation |
+| --- | --- |
+| Grant scope | Chrome listed the exact port in the grant. The permission check rejected the other fixture port and the all-ports pattern. |
+| Grant during a recording | The live worker still reported zero network outcomes after approval and a fixture reload. |
+| Worker restart with the grant | A deliberate worker stop and restart enabled all fixture outcomes. The next run collected four 200 responses, one 503, one redirect and one socket failure. The filter excluded the other fixture origin. |
+| Remove optional access | Readback confirmed removal. The existing action-granted tab continued to deliver callbacks immediately after removal and after a worker restart. |
+| Leave the action-granted origin | Cross-origin navigation ended the session. Returning to the fixture without invoking the action yielded zero callbacks for a fresh network run. |
+
+Chrome supports a narrow runtime grant in the tested setup, but the opt-in did not start network capture in the live worker. Removing the optional grant also left callback delivery on the action-granted tab. Defer network evidence for the MVP. A future implementation would need a reliable readiness check after opt-in and an application-level cutoff that stops accepting evidence immediately on revocation or session end. The evaluated grant used HTTP loopback. HTTPS sites and a production consent flow remain unverified. [Chrome permissions API](https://developer.chrome.com/docs/extensions/reference/api/permissions) · [Chromium permission lifecycle](https://chromium.googlesource.com/chromium/src/+/HEAD/extensions/docs/permissions.md)
 
 ## Reproduce
 
