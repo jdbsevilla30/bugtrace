@@ -1,7 +1,8 @@
 import { chromium, expect, test, type Page } from '@playwright/test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   limits,
   reportSchema,
@@ -117,7 +118,8 @@ async function database(
     | 'counts'
     | 'seed-budget'
     | 'seed-rate'
-    | 'seed-limit',
+    | 'seed-limit'
+    | 'seed-viewer',
   sessionId = '',
 ) {
   return page.evaluate(
@@ -157,6 +159,49 @@ async function database(
                     eventBytes: limits.eventBytes - 1,
                   }),
             });
+        }
+        if (operation === 'seed-viewer') {
+          const id = crypto.randomUUID();
+          const png = new Blob(['Synthetic attachment for cascade testing']);
+          const read = sessions.get(sessionId);
+          read.onsuccess = () =>
+            sessions.put({
+              ...read.result,
+              eventCount: 3,
+              image: { attachmentId: id, width: 1, height: 1, bytes: png.size },
+            });
+          attachments.add({ id, sessionId, png });
+          const row = {
+            sessionId,
+            kind: 'request',
+            schemaVersion: 1,
+            elapsedMs: 15,
+            page: 1,
+            source: 'browser',
+          };
+          events.add({
+            ...row,
+            seq: 2,
+            payload: {
+              method: 'GET',
+              resource: 'other',
+              outcome: 'http',
+              status: 503,
+              durationMs: 15,
+            },
+          });
+          events.add({
+            ...row,
+            seq: 3,
+            payload: {
+              method: 'GET',
+              resource: 'other',
+              outcome: 'failed',
+              status: null,
+              durationMs: null,
+              failure: 'connection',
+            },
+          });
         }
         if (operation === 'seed-retention' || operation === 'seed-budget') {
           const now = Date.now();
@@ -435,12 +480,41 @@ test('BT-07 and BT-10 recover finalized and interrupted evidence across a browse
         endReason: 'interrupted',
         events: [{ seq: 1 }],
       });
-      expect(await after.history()).toHaveLength(2);
-      await after.send({ type: 'delete', sessionId: stoppedId });
-      expect(await after.history()).toHaveLength(1);
-      expect((await database(after.ui, 'counts')).events).toMatchObject([
-        { sessionId: interruptedId },
-      ]);
+      const history = after.ui.getByRole('list', { name: 'Saved reports' });
+      await expect(history.getByRole('listitem')).toHaveCount(2);
+      await database(after.ui, 'seed-viewer', stoppedId);
+      await history.getByRole('button', { name: /stopped/ }).click();
+      await after.ui.getByLabel('Event kind').selectOption('request');
+      const rows = after.ui
+        .getByRole('table', { name: 'Timeline' })
+        .locator('tbody tr');
+      await expect(rows).toHaveCount(2);
+      await expect(rows.nth(0)).toContainText('HTTP status503');
+      await expect(rows.nth(0)).toContainText('Duration15 ms');
+      await expect(rows.nth(1)).toContainText('HTTP statusUnavailable');
+      await expect(rows.nth(1)).toContainText('DurationUnavailable');
+      await expect(rows.nth(1)).toContainText('Failureconnection');
+      await expect(
+        after.ui.getByRole('heading', { name: 'Attachment metadata' }),
+      ).toBeVisible();
+
+      after.ui.once('dialog', (dialog) => void dialog.accept());
+      await after.ui.getByRole('button', { name: 'Delete report' }).click();
+      await expect(history.getByRole('listitem')).toHaveCount(1);
+      const remaining = await database(after.ui, 'counts');
+      expect(remaining.events).toMatchObject([{ sessionId: interruptedId }]);
+      expect(remaining.attachments).toEqual([]);
+
+      after.ui.once('dialog', (dialog) => void dialog.accept());
+      await after.ui
+        .getByRole('button', { name: 'Delete all reports' })
+        .click();
+      await expect(after.ui.getByText('No saved reports.')).toBeVisible();
+      expect(await database(after.ui, 'counts')).toEqual({
+        sessions: [],
+        events: [],
+        attachments: [],
+      });
     } finally {
       await after.context.close();
     }
@@ -786,6 +860,197 @@ test('diagnostic console bursts stay bounded and report known overflow', async (
     const report = await app.report(id);
     expect(report.events).toHaveLength(limits.pending);
     expect(JSON.stringify(report)).not.toContain('synthetic-overflow-secret');
+  } finally {
+    await app.context.close();
+  }
+});
+
+test('BT-07 through BT-09 filter and export real evidence as local, inert files', async () => {
+  const app = await launch('');
+  try {
+    const fixture = await app.context.newPage();
+    await fixture.goto(
+      fixtureUrl + '?synthetic-query-secret#synthetic-fragment-secret',
+    );
+    await app.action(fixture);
+    await expect.poll(app.status).toMatchObject({ active: { eventCount: 0 } });
+    const { id: sessionId } = (await app.status()).active;
+
+    await fixture.locator('#log').click();
+    await fixture.locator('#exception').click();
+    await fixture.locator('#rejection').click();
+    await fixture.locator('#sensitive').click();
+    await fixture
+      .getByLabel('Synthetic password')
+      .fill('synthetic-edited-password-secret');
+    await fixture
+      .getByLabel('Synthetic text field')
+      .fill('synthetic-edited-token-secret');
+    await fixture.locator('#form button').click();
+    await fixture.locator('#spa').click();
+
+    const posted = fixture.waitForRequest(
+      (request) => request.method() === 'POST',
+    );
+    expect(
+      await fixture.evaluate(async () => {
+        const response = await fetch('/ok?synthetic-request-url-secret', {
+          method: 'POST',
+          headers: { 'X-Fixture-Canary': 'synthetic-request-header-secret' },
+          body: 'synthetic-request-body-secret',
+        });
+        return response.status;
+      }),
+    ).toBe(200);
+    const request = await posted;
+    expect(request.headers()['x-fixture-canary']).toBe(
+      'synthetic-request-header-secret',
+    );
+    expect(request.postData()).toBe('synthetic-request-body-secret');
+
+    const committed = async () => (await app.status()).active?.eventCount;
+    await expect.poll(committed).toBeGreaterThanOrEqual(10);
+    const beforeReload = await committed();
+    await fixture.reload();
+    await expect.poll(committed).toBeGreaterThan(beforeReload);
+    const opened = app.context.waitForEvent('page');
+    await app.action(fixture);
+    const controls = await opened;
+    await expect(controls.getByText(/^Recording ·/)).toBeVisible();
+    await expect(
+      controls.getByText('reinjecting', { exact: true }),
+    ).toBeVisible();
+    await controls.getByRole('button', { name: 'Stop recording' }).click();
+    await expect(
+      controls.getByText(/^Recording ended \(stopped\)/),
+    ).toBeVisible();
+    await expect(
+      controls.getByRole('heading', { name: 'Report', exact: true }),
+    ).toBeVisible();
+
+    const saved = reportSchema.parse(await app.report(sessionId));
+    expect(saved.coverage).toMatchObject({ reinjecting: null });
+    expect(saved.events.map((event) => event.kind)).toEqual(
+      expect.arrayContaining([
+        'console',
+        'exception',
+        'interaction',
+        'navigation',
+      ]),
+    );
+    expect(saved.events.some((event) => event.kind === 'request')).toBe(false);
+    const storage = await app.ui.evaluate(async () => ({
+      session: await chrome.storage.session.get(),
+      local: await chrome.storage.local.get(),
+      sync: await chrome.storage.sync.get(),
+    }));
+    const tables = await database(app.ui, 'counts');
+    expect(tables.events).toEqual(saved.events);
+    expect(tables.attachments).toEqual([]);
+    expect(JSON.stringify({ tables, storage })).not.toMatch(
+      /synthetic-|127\.0\.0\.1|bugtrace-fixture/,
+    );
+
+    const filter = controls.getByLabel('Event kind');
+    await filter.selectOption('exception');
+    const timeline = controls.getByRole('table', { name: 'Timeline' });
+    await expect(timeline.locator('tbody tr')).toHaveCount(2);
+    await expect(
+      timeline.getByText('unhandled rejection', { exact: true }),
+    ).toBeVisible();
+    await expect(timeline.getByText('Category', { exact: true })).toHaveCount(
+      2,
+    );
+    await expect(
+      timeline.getByText('Unavailable', { exact: true }),
+    ).toHaveCount(2);
+    await filter.selectOption('request');
+    await expect(
+      controls.getByText('No events match this filter.'),
+    ).toBeVisible();
+    await filter.selectOption('all');
+    const viewRows = await timeline.locator('tbody tr').allTextContents();
+
+    // A viewer filter changes the screen only. Both downloads still include all evidence.
+    await filter.selectOption('console');
+    async function exportFile(format: 'HTML' | 'JSON') {
+      const exported = controls.waitForEvent('download');
+      await controls.getByRole('button', { name: `Export ${format}` }).click();
+      const download = await exported;
+      const name = `bugtrace-${sessionId}.${format.toLowerCase()}`;
+      expect(download.suggestedFilename()).toBe(name);
+      const path = test.info().outputPath(name);
+      await download.saveAs(path);
+      return { path, text: await readFile(path, 'utf8') };
+    }
+    const json = await exportFile('JSON');
+    const html = await exportFile('HTML');
+    expect(reportSchema.parse(JSON.parse(json.text))).toEqual(saved);
+    expect(JSON.parse(json.text)).toEqual(saved);
+    expect(json.text + html.text).not.toMatch(
+      /synthetic-|127\.0\.0\.1|bugtrace-fixture/,
+    );
+
+    const browser = await chromium.launch();
+    try {
+      const offline = await browser.newContext();
+      try {
+        const page = await offline.newPage();
+        const requested: string[] = [];
+        const scriptSources: string[] = [];
+        const devtools = await offline.newCDPSession(page);
+        await devtools.send('Network.enable');
+        devtools.on('Network.requestWillBeSent', ({ request }) =>
+          requested.push(request.url),
+        );
+        const pageContexts = new Set<number>();
+        devtools.on('Runtime.executionContextCreated', ({ context }) => {
+          if (context.auxData?.isDefault) pageContexts.add(context.id);
+        });
+        devtools.on('Runtime.executionContextsCleared', () =>
+          pageContexts.clear(),
+        );
+        await devtools.send('Runtime.enable');
+        await devtools.send('Debugger.enable');
+        devtools.on('Debugger.scriptParsed', ({ url, executionContextId }) => {
+          if (pageContexts.has(executionContextId)) scriptSources.push(url);
+        });
+        const fileUrl = pathToFileURL(html.path).href;
+        await offline.setOffline(true);
+        await page.goto(fileUrl, { waitUntil: 'networkidle' });
+        expect(scriptSources).toEqual([]);
+        expect(requested).toEqual([fileUrl]);
+        await expect(
+          page.getByRole('heading', { name: 'BugTrace report' }),
+        ).toBeVisible();
+        await expect(
+          page.locator('script, iframe, svg, link, form, [src], [href]'),
+        ).toHaveCount(0);
+        const offlineRows = await page
+          .getByRole('table', { name: 'Timeline' })
+          .locator('tbody tr')
+          .evaluateAll((rows) => rows.map((row) => row.textContent));
+        expect(offlineRows).toEqual(viewRows);
+        await expect(
+          page.getByText('Drop count unknown', { exact: true }),
+        ).toBeVisible();
+      } finally {
+        await offline.close();
+      }
+    } finally {
+      await browser.close();
+    }
+
+    controls.once('dialog', (dialog) => void dialog.accept());
+    await controls.getByRole('button', { name: 'Delete report' }).click();
+    await expect(controls.getByText('No saved reports.')).toBeVisible();
+    expect(await database(app.ui, 'counts')).toEqual({
+      sessions: [],
+      events: [],
+      attachments: [],
+    });
+    expect(await readFile(json.path, 'utf8')).toBe(json.text);
+    expect(await readFile(html.path, 'utf8')).toBe(html.text);
   } finally {
     await app.context.close();
   }

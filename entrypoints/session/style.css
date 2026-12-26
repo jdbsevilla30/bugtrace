@@ -1,0 +1,186 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  color: #152534;
+  background: #edf2f6;
+  line-height: 1.5;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-size: 15px;
+}
+main {
+  max-width: 88rem;
+  margin: auto;
+  padding: 2rem clamp(1rem, 4vw, 3rem);
+}
+header {
+  margin-bottom: 1.25rem;
+}
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+  margin: 0;
+}
+h1 {
+  font-size: 2rem;
+  letter-spacing: -0.045em;
+}
+h2 {
+  font-size: 1.25rem;
+}
+h3 {
+  margin-top: 1.25rem;
+  font-size: 1rem;
+}
+p {
+  margin: 0.6rem 0;
+}
+p:last-child {
+  margin-bottom: 0;
+}
+.muted {
+  color: #465b6d;
+}
+.panel {
+  padding: 1.15rem;
+  min-width: 0;
+  border: 1px solid #ccd8e2;
+  border-radius: 0.75rem;
+  background: white;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.section-head,
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.section-head {
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+button,
+select {
+  font: inherit;
+  padding: 0.42rem 0.72rem;
+  color: inherit;
+  border: 1px solid #9eb1c1;
+  border-radius: 0.4rem;
+  background: white;
+}
+button:enabled {
+  cursor: pointer;
+}
+button:enabled:hover {
+  background: #eaf2f8;
+}
+button:disabled {
+  opacity: 0.55;
+}
+button:focus-visible,
+select:focus-visible {
+  outline: 2px solid #005d91;
+  outline-offset: 2px;
+}
+button.primary {
+  background: #075078;
+  border-color: #075078;
+  color: white;
+}
+button.primary:enabled:hover {
+  background: #063e5b;
+}
+.danger {
+  color: #902331;
+}
+.recording-state,
+[role='alert'] {
+  font-weight: 600;
+}
+[role='alert'] {
+  color: #902331;
+}
+.history ul {
+  list-style: none;
+  margin: 0.85rem 0;
+  padding: 0;
+}
+.history li + li {
+  margin-top: 0.35rem;
+}
+.report-link {
+  width: 100%;
+  text-align: left;
+}
+.report-link span {
+  display: block;
+}
+.report-link span + span {
+  color: #465b6d;
+}
+.report-link[aria-current] {
+  border-color: #075078;
+  background: #eaf2f8;
+}
+dl {
+  margin: 0.4rem 0;
+}
+dl div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.65rem;
+}
+dt {
+  font-weight: 600;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.timeline-head {
+  margin-top: 1.5rem;
+}
+.timeline-head h3 {
+  margin: 0;
+}
+select {
+  margin-left: 0.5rem;
+}
+.table-wrap {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.55rem;
+  border-bottom: 1px solid #ccd8e2;
+}
+th {
+  background: #edf2f6;
+}
+td dl {
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+}

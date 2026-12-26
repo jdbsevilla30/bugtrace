@@ -9,7 +9,7 @@ export default defineConfig({
     description: 'Records local diagnostic sessions.',
     incognito: 'not_allowed',
     permissions: ['activeTab', 'scripting', 'storage', 'webRequest'],
-    action: { default_title: 'Start BugTrace recording' },
+    action: { default_title: 'Start recording or open BugTrace' },
     commands: {
       _execute_action: { suggested_key: { default: 'Ctrl+Shift+Y' } },
     },
