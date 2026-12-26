@@ -15,7 +15,11 @@ The target page and MAIN bridge are untrusted. Accept only bounded, strictly val
 
 ## Screenshot boundary
 
+Production screenshot capture is limited to the bundled fixture at `http://127.0.0.1:43117/bugtrace-fixture`, served by `npm run fixture`. Use the exact URL in a normal, focused desktop Chrome window with Split View disabled. The local fixture server and its page are the controlled surface. Diagnostic recording still supports other HTTP(S) pages. [Phase 4 approval](IMPLEMENTATION_PLAN.md#approved-product-decisions)
+
 Request one visible-viewport screenshot at a time, only after a user action and a pre-capture prompt to clear secrets. Reject unsupported pages or detectable sensitive surfaces such as credential inputs or frame content the extension cannot assess. Consider uncertainty a reason to decline. Check the target tab, window, supported view mode and active document before and after capture. Invalidate on activation, focus or navigation changes. Limit calls to one per second. If identity cannot be established, discard the candidate before preview. [Tabs API](https://developer.chrome.com/docs/extensions/reference/api/tabs)
+
+Before capture, paint a random color strip inside the fixture's solid green marker. Verify that strip in the captured viewport and restore the green patch during PNG re-encoding. Discard candidates if the document, view or fixture markup changes during review. The fixture checks refuse editable controls, frames and shadow roots, including closed roots. The review lives in Chrome's toolbar popup, tied to its owning browser window. Browser focus changes, popup blur and popup closure invalidate the review.
 
 Keep the candidate in transient extension memory with a short expiry, discard it on review close, cancellation or invalidation, and persist only after explicit confirmation. Validate byte and dimension limits, decode, and re-encode a PNG before attachment. Pixels can still contain secrets rendered as ordinary text, canvas or images. Chrome's window-scoped capture cannot prove pixel ownership atomically. The feasibility spike and the [approval decision](IMPLEMENTATION_PLAN.md#approved-product-decisions) gate arbitrary-page screenshots. If the boundary is unacceptable, keep screenshot capture disabled until a compliant scope or mechanism is approved.
 

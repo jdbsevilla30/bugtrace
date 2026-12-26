@@ -3,6 +3,7 @@ import {
   addCoverage,
   encodedBytes,
   limits,
+  pngPrefix,
   reportSummarySchema,
   type BridgeBatch,
   type Coverage,
@@ -34,7 +35,7 @@ interface Session {
   batchSeq: number;
   rateSecond: number;
   rateCount: number;
-  image?: Report['image'];
+  image?: Extract<Evidence, { kind: 'screenshot' }>['payload'];
 }
 export type SessionStatus = Pick<
   Session,
@@ -295,6 +296,85 @@ export class Repository {
     await this.pruneInTransaction(now);
   }
 
+  async attachScreenshot(
+    id: string,
+    page: number,
+    { png, width, height }: { png: Blob; width: number; height: number },
+    signal: AbortSignal,
+  ) {
+    let cancel: (() => void) | undefined;
+    return this.db
+      .transaction(
+        'rw',
+        this.sessions,
+        this.events,
+        this.attachments,
+        async (transaction) => {
+          if (signal.aborted) return { saved: false };
+          cancel = () => {
+            if (transaction.active) transaction.abort();
+          };
+          signal.addEventListener('abort', cancel, { once: true });
+          const row = await this.sessions.get(id);
+          const now = this.now();
+          if (
+            row?.state !== 'active' ||
+            row.page !== page ||
+            row.image ||
+            now - row.startedAt >= limits.durationMs
+          )
+            return { saved: false };
+
+          const image = {
+            attachmentId: crypto.randomUUID(),
+            width,
+            height,
+            bytes: png.size,
+          };
+          const events: Evidence[] = [];
+          if (
+            !this.append(
+              row,
+              {
+                ...this.eventFields(row, now),
+                kind: 'screenshot',
+                source: 'browser',
+                payload: image,
+              },
+              events,
+            )
+          )
+            return { saved: false };
+
+          row.image = image;
+          await this.attachments.add({
+            id: image.attachmentId,
+            sessionId: id,
+            png,
+          });
+          await this.events.bulkAdd(events);
+          const terminal = this.atLimit(row);
+          if (terminal) {
+            row.coverage = addCoverage(row.coverage, 'recording-limit', 0);
+            await this.finish(row, 'recording-limit', now);
+          } else await this.sessions.put(row);
+          return { saved: true, terminal: terminal ? status(row) : undefined };
+        },
+      )
+      .catch((error: unknown) => {
+        if (
+          signal.aborted &&
+          error instanceof Error &&
+          error.name === 'AbortError'
+        )
+          return { saved: false };
+        throw error;
+      })
+      .finally(() => {
+        if (cancel) signal.removeEventListener('abort', cancel);
+      });
+  }
+
   async finalize(id: string, reason: EndReason) {
     return this.db.transaction(
       'rw',
@@ -372,20 +452,35 @@ export class Repository {
     );
   }
 
-  report(id: string): Promise<Report | undefined> {
-    return this.maintain(async () => {
+  async report(id: string): Promise<Report | undefined> {
+    const result = await this.maintain(async () => {
       const row = await this.sessions.get(id);
       if (row?.state !== 'final') return;
       const events = await this.events
         .where('[sessionId+seq]')
         .between([id, 1], [id, limits.events], true, true)
         .toArray();
-      return {
+      const attachment =
+        row.image && (await this.attachments.get(row.image.attachmentId));
+      const png =
+        attachment?.sessionId === id &&
+        attachment.png.type === 'image/png' &&
+        attachment.png.size === row.image?.bytes
+          ? attachment.png
+          : undefined;
+      const report: Report = {
         ...summary(row),
         events,
         ...(row.image ? { image: row.image } : {}),
       };
+      return { report, png };
     });
+    if (!result) return;
+    const { report, png } = result;
+    if (report.image && png)
+      report.image.png =
+        pngPrefix + new Uint8Array(await png.arrayBuffer()).toBase64();
+    return report;
   }
 
   async deleteReports(id?: string) {

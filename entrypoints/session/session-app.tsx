@@ -184,7 +184,14 @@ function Viewer({
       <Coverage coverage={report.coverage} />
       {report.image && (
         <>
-          <h3>Attachment metadata</h3>
+          <h3>{report.image.png ? 'Screenshot' : 'Attachment metadata'}</h3>
+          {report.image.png && (
+            <img
+              className="report-screenshot"
+              src={report.image.png}
+              alt="Approved fixture screenshot"
+            />
+          )}
           <Fields entries={imageFields(report.image)} />
         </>
       )}

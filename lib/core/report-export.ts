@@ -54,6 +54,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { border-bottom: 1px solid #ccd6df; padding: .6rem; text-align: left; vertical-align: top; }
 th { background: #eef3f7; }
+img { display: block; max-width: 100%; height: auto; }
 </style>
 </head>
 <body>
@@ -61,7 +62,7 @@ th { background: #eef3f7; }
 <h1>BugTrace report</h1>
 <section><h2>Recording details</h2>${fields(reportFields(report))}</section>
 <section><h2>Coverage</h2><p>${escapeHtml(captureScope)}</p>${gaps.length ? fields(gaps) : `<p>${escapeHtml(noCoverageGaps)}</p>`}</section>
-${report.image ? `<section><h2>Attachment metadata</h2>${fields(imageFields(report.image))}</section>` : ''}
+${report.image ? `<section><h2>${report.image.png ? 'Screenshot' : 'Attachment metadata'}</h2>${report.image.png ? `<img src="${escapeHtml(report.image.png)}" alt="Approved fixture screenshot">` : ''}${fields(imageFields(report.image))}</section>` : ''}
 <section><h2>Timeline</h2>
 <p>${report.events.length} saved events</p>
 ${rows.length ? `<div class="table"><table aria-label="Timeline"><thead><tr>${timelineColumns.map((column) => `<th scope="col">${escapeHtml(column)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p>No events were saved.</p>'}

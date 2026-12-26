@@ -1,8 +1,15 @@
-import { chromium, expect, test, type Page } from '@playwright/test';
+import {
+  chromium,
+  expect,
+  test,
+  type CDPSession,
+  type Page,
+} from '@playwright/test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   limits,
   reportSchema,
@@ -13,6 +20,148 @@ import {
 import { fixtureOrigin, fixturePath } from '../lib/probe';
 
 const fixtureUrl = fixtureOrigin + fixturePath;
+
+async function openScreenshotPopup(
+  cdp: CDPSession,
+  action: () => Promise<void>,
+) {
+  await action();
+  let targetId: string | undefined;
+  await expect
+    .poll(async () => {
+      const { targetInfos } = await cdp.send('Target.getTargets');
+      targetId = targetInfos.find(({ url }) =>
+        url.endsWith('/screenshot.html'),
+      )?.targetId;
+      return targetId;
+    })
+    .toBeDefined();
+  const { sessionId } = await cdp.send('Target.attachToTarget', {
+    targetId: targetId!,
+    flatten: false,
+  });
+  let sequence = 0;
+
+  // Playwright does not expose a Page for the toolbar popup. Use a CDP session
+  // for the real popup so its trusted clicks and disconnect behavior are exercised.
+  function dispatch<T>(method: string, params: object): Promise<T> {
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          finish(undefined, new Error(`Popup command timed out: ${method}`)),
+        3000,
+      );
+      function finish(result?: T, error?: unknown) {
+        clearTimeout(timer);
+        cdp.off('Target.receivedMessageFromTarget', receive);
+        if (error) reject(error);
+        else resolve(result!);
+      }
+      function receive(event: { sessionId: string; message: string }) {
+        if (event.sessionId !== sessionId) return;
+        const response = JSON.parse(event.message) as {
+          id?: number;
+          result?: T;
+          error?: unknown;
+        };
+        if (response.id === id) finish(response.result, response.error);
+      }
+      cdp.on('Target.receivedMessageFromTarget', receive);
+      void cdp
+        .send('Target.sendMessageToTarget', {
+          sessionId,
+          message: JSON.stringify({ id, method, params }),
+        })
+        .catch((error: unknown) => finish(undefined, error));
+    });
+  }
+
+  async function evaluate<T>(expression: string) {
+    const reply = await dispatch<{
+      result: { value: T };
+      exceptionDetails?: unknown;
+    }>('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+    });
+    if (reply.exceptionDetails) throw new Error('Popup evaluation failed');
+    return reply.result.value;
+  }
+
+  const button = (name: string) =>
+    `Array.from(document.querySelectorAll('button')).find(button => button.textContent === ${JSON.stringify(name)} && !button.disabled)`;
+  const exists = async () =>
+    (await cdp.send('Target.getTargets')).targetInfos.some(
+      (target) => target.targetId === targetId,
+    );
+  return {
+    text: () => evaluate<string>("document.body?.innerText ?? ''"),
+    image: () =>
+      evaluate<string | undefined>('document.querySelector("img")?.src'),
+    ready: async (name: string) =>
+      expect
+        .poll(() =>
+          evaluate<string>(
+            `${button(name)} ? ${JSON.stringify(name)} : (document.body?.innerText ?? '')`,
+          ),
+        )
+        .toBe(name),
+    async click(name: string) {
+      const { x, y } = await evaluate<{ x: number; y: number }>(
+        `(() => { const { x, y, width, height } = (${button(name)}).getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; })()`,
+      );
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await dispatch('Input.dispatchMouseEvent', {
+          type,
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+      }
+    },
+    close: () => cdp.send('Target.closeTarget', { targetId: targetId! }),
+    exists,
+    closed: () => expect.poll(exists).toBe(false),
+  };
+}
+
+async function verifyOfflineReport(
+  path: string,
+  png: string | undefined,
+  inspect: (page: Page) => Promise<void>,
+) {
+  const browser = await chromium.launch();
+  try {
+    const offline = await browser.newContext({ offline: true });
+    const page = await offline.newPage();
+    const devtools = await offline.newCDPSession(page);
+    const requested: string[] = [];
+    const scripts: string[] = [];
+    const pageContexts = new Set<number>();
+    devtools.on('Network.requestWillBeSent', ({ request }) =>
+      requested.push(request.url),
+    );
+    devtools.on('Runtime.executionContextCreated', ({ context }) => {
+      if (context.auxData?.isDefault) pageContexts.add(context.id);
+    });
+    devtools.on('Runtime.executionContextsCleared', () => pageContexts.clear());
+    devtools.on('Debugger.scriptParsed', ({ url, executionContextId }) => {
+      if (pageContexts.has(executionContextId)) scripts.push(url);
+    });
+    await devtools.send('Network.enable');
+    await devtools.send('Runtime.enable');
+    await devtools.send('Debugger.enable');
+    const fileUrl = pathToFileURL(path).href;
+    await page.goto(fileUrl, { waitUntil: 'networkidle' });
+    expect(scripts).toEqual([]);
+    expect(requested).toEqual(png ? [fileUrl, png] : [fileUrl]);
+    await inspect(page);
+  } finally {
+    await browser.close();
+  }
+}
 
 async function launch(profile: string) {
   const stable = process.env.BUGTRACE_CHROME_STABLE === '1';
@@ -991,55 +1140,22 @@ test('BT-07 through BT-09 filter and export real evidence as local, inert files'
       /synthetic-|127\.0\.0\.1|bugtrace-fixture/,
     );
 
-    const browser = await chromium.launch();
-    try {
-      const offline = await browser.newContext();
-      try {
-        const page = await offline.newPage();
-        const requested: string[] = [];
-        const scriptSources: string[] = [];
-        const devtools = await offline.newCDPSession(page);
-        await devtools.send('Network.enable');
-        devtools.on('Network.requestWillBeSent', ({ request }) =>
-          requested.push(request.url),
-        );
-        const pageContexts = new Set<number>();
-        devtools.on('Runtime.executionContextCreated', ({ context }) => {
-          if (context.auxData?.isDefault) pageContexts.add(context.id);
-        });
-        devtools.on('Runtime.executionContextsCleared', () =>
-          pageContexts.clear(),
-        );
-        await devtools.send('Runtime.enable');
-        await devtools.send('Debugger.enable');
-        devtools.on('Debugger.scriptParsed', ({ url, executionContextId }) => {
-          if (pageContexts.has(executionContextId)) scriptSources.push(url);
-        });
-        const fileUrl = pathToFileURL(html.path).href;
-        await offline.setOffline(true);
-        await page.goto(fileUrl, { waitUntil: 'networkidle' });
-        expect(scriptSources).toEqual([]);
-        expect(requested).toEqual([fileUrl]);
-        await expect(
-          page.getByRole('heading', { name: 'BugTrace report' }),
-        ).toBeVisible();
-        await expect(
-          page.locator('script, iframe, svg, link, form, [src], [href]'),
-        ).toHaveCount(0);
-        const offlineRows = await page
-          .getByRole('table', { name: 'Timeline' })
-          .locator('tbody tr')
-          .evaluateAll((rows) => rows.map((row) => row.textContent));
-        expect(offlineRows).toEqual(viewRows);
-        await expect(
-          page.getByText('Drop count unknown', { exact: true }),
-        ).toBeVisible();
-      } finally {
-        await offline.close();
-      }
-    } finally {
-      await browser.close();
-    }
+    await verifyOfflineReport(html.path, undefined, async (page) => {
+      await expect(
+        page.getByRole('heading', { name: 'BugTrace report' }),
+      ).toBeVisible();
+      await expect(
+        page.locator('script, iframe, svg, link, form, [src], [href]'),
+      ).toHaveCount(0);
+      const offlineRows = await page
+        .getByRole('table', { name: 'Timeline' })
+        .locator('tbody tr')
+        .evaluateAll((rows) => rows.map((row) => row.textContent));
+      expect(offlineRows).toEqual(viewRows);
+      await expect(
+        page.getByText('Drop count unknown', { exact: true }),
+      ).toBeVisible();
+    });
 
     controls.once('dialog', (dialog) => void dialog.accept());
     await controls.getByRole('button', { name: 'Delete report' }).click();
@@ -1050,6 +1166,251 @@ test('BT-07 through BT-09 filter and export real evidence as local, inert files'
       attachments: [],
     });
     expect(await readFile(json.path, 'utf8')).toBe(json.text);
+    expect(await readFile(html.path, 'utf8')).toBe(html.text);
+  } finally {
+    await app.context.close();
+  }
+});
+
+test('BT-06, BT-08 and BT-09 attach only a reviewed fixture PNG and export it offline', async () => {
+  const app = await launch('');
+  try {
+    const { fixture, sessionId } = await app.start();
+    const open = () => openScreenshotPopup(app.cdp, () => app.action(fixture));
+    async function capture(popup: Awaited<ReturnType<typeof open>>) {
+      await popup.ready('Capture fixture');
+      await delay(1050);
+      await popup.click('Capture fixture');
+    }
+    const attachments = async () =>
+      (await database(app.ui, 'counts')).attachments;
+
+    let popup = await open();
+    await capture(popup);
+    await popup.ready('Attach screenshot');
+    expect(await attachments()).toHaveLength(0);
+    await popup.click('Discard');
+    await expect.poll(popup.text).toContain('Screenshot discarded');
+    expect(await popup.image()).toBeUndefined();
+    expect(await attachments()).toHaveLength(0);
+
+    await capture(popup);
+    await popup.ready('Attach screenshot');
+    await popup.close();
+    await popup.closed();
+    expect(await attachments()).toHaveLength(0);
+
+    popup = await open();
+    await capture(popup);
+    await popup.ready('Attach screenshot');
+    await fixture.evaluate(() => {
+      const field = document.createElement('input');
+      field.type = 'password';
+      field.value = 'synthetic-review-secret';
+      document.body.append(field);
+    });
+    await expect.poll(popup.text).toContain('Screenshot discarded');
+    expect(await popup.image()).toBeUndefined();
+    await popup.close();
+    await popup.closed();
+    await fixture.locator('input').evaluate((field) => field.remove());
+    expect(await attachments()).toHaveLength(0);
+
+    popup = await open();
+    await capture(popup);
+    await popup.ready('Attach screenshot');
+    const other = await app.context.newPage();
+    await other.bringToFront();
+    await popup.closed();
+    await other.close();
+    expect(await attachments()).toHaveLength(0);
+
+    popup = await open();
+    await capture(popup);
+    await popup.ready('Attach screenshot');
+    const windowId = await app.ui.evaluate(
+      async () => (await chrome.windows.create({ focused: true }))?.id,
+    );
+    expect(windowId).toBeDefined();
+    try {
+      await expect
+        .poll(() =>
+          app.ui.evaluate(
+            async (id) => (await chrome.windows.get(id!)).focused,
+            windowId,
+          ),
+        )
+        .toBe(true);
+      await expect
+        .poll(
+          async () => (await popup.exists()) && Boolean(await popup.image()),
+        )
+        .toBe(false);
+      if (await popup.exists()) {
+        await popup.close();
+        await popup.closed();
+      }
+      expect(await attachments()).toHaveLength(0);
+    } finally {
+      await app.ui.evaluate((id) => chrome.windows.remove(id!), windowId);
+    }
+
+    popup = await open();
+    await capture(popup);
+    await popup.ready('Attach screenshot');
+    const priorEvents = (await app.status()).active.eventCount;
+    await fixture.reload();
+    await expect
+      .poll(async () => (await app.status()).active.eventCount)
+      .toBeGreaterThan(priorEvents);
+    const popupStillOpen = (
+      await app.cdp.send('Target.getTargets')
+    ).targetInfos.some(({ url }) => url.endsWith('/screenshot.html'));
+    if (popupStillOpen) {
+      await expect.poll(popup.text).toContain('Screenshot discarded');
+      expect(await popup.image()).toBeUndefined();
+      await popup.close();
+      await popup.closed();
+    }
+    expect(await attachments()).toHaveLength(0);
+
+    await fixture.locator('#sensitive').click();
+    popup = await open();
+    await capture(popup);
+    await expect.poll(popup.text).toContain('Screenshot refused');
+    expect(await popup.image()).toBeUndefined();
+    await popup.close();
+    await popup.closed();
+    await fixture
+      .locator('input')
+      .evaluateAll((inputs) => inputs.forEach((input) => input.remove()));
+    await fixture.evaluate(() => {
+      const host = document.createElement('div');
+      host.id = 'shadow-frame-host';
+      const frame = document.createElement('iframe');
+      frame.src = 'http://127.0.0.1:43118/frame';
+      host.attachShadow({ mode: 'closed' }).append(frame);
+      document.body.append(host);
+    });
+    popup = await open();
+    await capture(popup);
+    await expect.poll(popup.text).toContain('Screenshot refused');
+    expect(await popup.image()).toBeUndefined();
+    await popup.close();
+    await popup.closed();
+    await fixture
+      .locator('#shadow-frame-host')
+      .evaluate((host) => host.remove());
+    expect(await attachments()).toHaveLength(0);
+
+    const splitViewId = await app.ui.evaluate(async () => {
+      const controls = await chrome.tabs.getCurrent();
+      const [active] = await chrome.tabs.query({
+        active: true,
+        windowId: controls?.windowId,
+      });
+      if (
+        controls?.id === undefined ||
+        active?.id === undefined ||
+        controls.id === active.id
+      )
+        throw new Error('Split View tabs unavailable');
+      return chrome.tabs.createSplit([controls.id, active.id]);
+    });
+    try {
+      popup = await open();
+      await capture(popup);
+      await expect.poll(popup.text).toContain('Screenshot refused');
+      expect(await popup.image()).toBeUndefined();
+      await popup.close();
+      await popup.closed();
+    } finally {
+      await app.ui.evaluate((id) => chrome.tabs.unsplit(id), splitViewId);
+    }
+    expect(await attachments()).toHaveLength(0);
+
+    popup = await open();
+    await capture(popup);
+    await popup.ready('Attach screenshot');
+    const png = await popup.image();
+    expect(png).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
+    expect(await attachments()).toHaveLength(0);
+    const marker = await fixture.locator('#marker').evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return {
+        x: Math.floor((x + width / 2) * devicePixelRatio),
+        y: Math.floor((y + height / 2) * devicePixelRatio),
+      };
+    });
+    const rgba = await app.ui.evaluate(
+      async ({ png, marker }) => {
+        const image = await createImageBitmap(await (await fetch(png!)).blob());
+        const canvas = new OffscreenCanvas(1, 1).getContext('2d')!;
+        canvas.drawImage(image, marker.x, marker.y, 1, 1, 0, 0, 1, 1);
+        image.close();
+        return Array.from(canvas.getImageData(0, 0, 1, 1).data);
+      },
+      { png, marker },
+    );
+    expect(rgba).toEqual([33, 165, 102, 255]);
+    await popup.click('Attach screenshot');
+    await expect.poll(popup.text).toContain('Screenshot attached');
+    expect(await attachments()).toHaveLength(1);
+    await popup.close();
+    await popup.closed();
+    popup = await open();
+    await expect.poll(popup.text).toContain('Screenshot attached');
+    expect(await popup.image()).toBeUndefined();
+    const openedControls = app.context.waitForEvent('page');
+    await popup.click('Open recording controls');
+    await popup.closed();
+    const controls = await openedControls;
+    await controls.getByRole('button', { name: 'Stop recording' }).click();
+    await expect(
+      controls.getByRole('img', { name: 'Approved fixture screenshot' }),
+    ).toHaveAttribute('src', png!);
+    const saved = reportSchema.parse(await app.report(sessionId));
+    expect(saved.image?.png).toBe(png);
+    expect(
+      saved.events.filter(({ kind }) => kind === 'screenshot'),
+    ).toHaveLength(1);
+
+    async function download(format: 'HTML' | 'JSON') {
+      const pending = controls.waitForEvent('download');
+      await controls.getByRole('button', { name: `Export ${format}` }).click();
+      const file = await pending;
+      const path = test.info().outputPath(file.suggestedFilename());
+      await file.saveAs(path);
+      return { path, text: await readFile(path, 'utf8') };
+    }
+    const json = await download('JSON');
+    const html = await download('HTML');
+    expect(reportSchema.parse(JSON.parse(json.text))).toEqual(saved);
+    expect(json.text + html.text).not.toMatch(
+      /synthetic-|127\.0\.0\.1|bugtrace-fixture/,
+    );
+
+    await verifyOfflineReport(html.path, png, async (page) => {
+      const image = page.getByRole('img', {
+        name: 'Approved fixture screenshot',
+      });
+      await expect(image).toHaveAttribute('src', png!);
+      expect(
+        await image.evaluate((element: HTMLImageElement) => [
+          element.naturalWidth,
+          element.naturalHeight,
+        ]),
+      ).toEqual([saved.image?.width, saved.image?.height]);
+    });
+
+    controls.once('dialog', (dialog) => void dialog.accept());
+    await controls.getByRole('button', { name: 'Delete report' }).click();
+    await expect(controls.getByText('No saved reports.')).toBeVisible();
+    expect(await database(app.ui, 'counts')).toEqual({
+      sessions: [],
+      events: [],
+      attachments: [],
+    });
     expect(await readFile(html.path, 'utf8')).toBe(html.text);
   } finally {
     await app.context.close();

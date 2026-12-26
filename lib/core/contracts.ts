@@ -80,6 +80,18 @@ const screenshotPayload = z.strictObject({
   height: positive,
   bytes: positive.max(limits.attachmentBytes),
 });
+export const pngPrefix = 'data:image/png;base64,';
+export const pngDataUrl = z
+  .string()
+  .max(pngPrefix.length + 4 * Math.ceil(limits.attachmentBytes / 3))
+  .refine((value) => {
+    if (!value.startsWith(pngPrefix)) return false;
+    const base64 = value.slice(pngPrefix.length);
+    return (
+      base64.length % 4 === 0 &&
+      /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(base64)
+    );
+  });
 export const coverageReason = z.enum([
   'reinjecting',
   'worker-restart',
@@ -212,9 +224,31 @@ export const reportSummarySchema = z.strictObject({
 });
 export const reportSchema = reportSummarySchema.extend({
   events: z.array(eventSchema).max(limits.events),
-  image: screenshotPayload.optional(),
+  image: screenshotPayload
+    .extend({ png: pngDataUrl.optional() })
+    .refine(
+      ({ png, bytes }) =>
+        !png ||
+        ((png.length - pngPrefix.length) / 4) * 3 -
+          (png.endsWith('==') ? 2 : png.endsWith('=') ? 1 : 0) ===
+          bytes,
+    )
+    .optional(),
 });
 export type Report = z.infer<typeof reportSchema>;
+
+export const screenshotCommand = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('open'), windowId: z.int().nonnegative() }),
+  z.strictObject({ type: z.literal('capture') }),
+  z.strictObject({ type: z.literal('discard') }),
+  z.strictObject({ type: z.literal('confirm'), candidateId: id }),
+]);
+export type ScreenshotCommand = z.infer<typeof screenshotCommand>;
+export type ScreenshotUpdate =
+  | { type: 'ready'; attached: boolean }
+  | { type: 'preview'; candidateId: string; png: string; expires: number }
+  | { type: 'attached' | 'cleared' }
+  | { type: 'error'; message: string };
 
 export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('status') }),

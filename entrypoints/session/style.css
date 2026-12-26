@@ -117,6 +117,12 @@ button.primary:enabled:hover {
   margin: 0.85rem 0;
   padding: 0;
 }
+.report-screenshot {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-block: 0.6rem;
+}
 .history li + li {
   margin-top: 0.35rem;
 }

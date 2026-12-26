@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { attachCapture, detachCapture } from '../capture/adapters';
+import { screenshotFixtureUrl } from '../capture/fixture-screenshot';
 import {
   endReason,
   environmentSchema,
@@ -9,6 +10,7 @@ import {
   type EndReason,
 } from '../core/contracts';
 import { Repository, type SessionStatus } from '../storage/repository';
+import { screenshotPopup } from './screenshots';
 
 const leaseKey = 'recordingLease';
 const leaseSchema = z.strictObject({
@@ -69,7 +71,10 @@ export class Sessions {
   private last?: SessionStatus;
   private fault?: string;
 
-  constructor(private readonly repository = new Repository()) {}
+  constructor(
+    private readonly repository = new Repository(),
+    private readonly recordingEnded = () => {},
+  ) {}
 
   run<T>(work: () => Promise<T>) {
     const next = this.queue.then(work);
@@ -134,7 +139,13 @@ export class Sessions {
   }
 
   private async retire(final: SessionStatus | undefined) {
-    if (this.lease && !this.lease.ending) await detachCapture(this.lease);
+    this.recordingEnded();
+    if (this.lease) {
+      if (!this.lease.ending) await detachCapture(this.lease);
+      await chrome.action
+        .setPopup({ tabId: this.lease.tabId, popup: '' })
+        .catch(() => {});
+    }
     this.last = final;
     await this.clearLease();
     this.pendingEnd = undefined;
@@ -191,6 +202,7 @@ export class Sessions {
       return;
     }
     if (tab.status === 'loading') return;
+    await this.updatePopup(tab);
     const doc = await inspect(lease.tabId);
     if (!doc || !originOf(doc.origin)) {
       // Chrome can hide the new URL when navigation revokes activeTab.
@@ -329,8 +341,52 @@ export class Sessions {
       await this.badge('!');
       return { unavailable: true };
     }
+    await this.updatePopup(tab);
     await this.badge('ON');
     return { started: true };
+  }
+
+  private async updatePopup(tab: chrome.tabs.Tab) {
+    if (tab.id === undefined) return;
+    await chrome.action
+      .setPopup({
+        tabId: tab.id,
+        popup: tab.url === screenshotFixtureUrl ? screenshotPopup : '',
+      })
+      .catch(() => {});
+  }
+
+  async screenshotTarget() {
+    await this.recover();
+    const binding = this.lease;
+    if (!binding || binding.ending) return;
+    const draft = await this.repository.draft();
+    if (draft?.state === 'active' && draft.id === binding.id)
+      return { binding, attached: Boolean(draft.image) };
+  }
+
+  async attachScreenshot(
+    target: Lease,
+    image: { png: Blob; width: number; height: number },
+    signal: AbortSignal,
+  ) {
+    const lease = this.lease;
+    if (
+      lease?.id !== target.id ||
+      lease.ending ||
+      lease.documentId !== target.documentId ||
+      lease.page !== target.page
+    )
+      return false;
+    const result = await this.repository.attachScreenshot(
+      lease.id,
+      lease.page,
+      image,
+      signal,
+    );
+    if ('terminal' in result && result.terminal)
+      await this.retire(result.terminal);
+    return result.saved;
   }
 
   async ingest(batch: BridgeBatch, sender: chrome.runtime.MessageSender) {

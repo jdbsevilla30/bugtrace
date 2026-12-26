@@ -138,4 +138,4 @@ export const timelineColumns = [
 ];
 export const noCoverageGaps = 'No capture gaps were recorded.';
 export const captureScope =
-  'Records structural console and error data, interactions, and navigation from one top-level tab on one origin. Network capture and screenshots are deferred.';
+  'Records structural console and error data, interactions, and navigation from one top-level tab on one origin. Screenshots are limited to the BugTrace fixture. Network capture is deferred.';
