@@ -1,0 +1,117 @@
+:root {
+  color-scheme: light dark;
+  --surface: #fff;
+  --surface-raised: #f7f8f7;
+  --surface-hover: #eff1ef;
+  --text: #202422;
+  --text-muted: #535d57;
+  --border: #dadfdb;
+  --control-border: #89938d;
+  --accent: #386356;
+  --accent-hover: #2a5146;
+  --on-accent: #fff;
+  --accent-surface: #edf4ef;
+  --danger: #952f39;
+  --danger-surface: #fcf0f0;
+  --disabled-text: #606a64;
+  --radius: 5px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --font-sans: system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --text-small: 0.75rem;
+  --text-body: 0.875rem;
+  --text-heading: 1rem;
+  --text-title: 1.125rem;
+  --control-height: 2rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #151816;
+    --surface-raised: #1c201d;
+    --surface-hover: #252b27;
+    --text: #e9eeeb;
+    --text-muted: #a8b4ad;
+    --border: #333c36;
+    --control-border: #69796e;
+    --accent: #91b6a5;
+    --accent-hover: #a5caba;
+    --on-accent: #14221b;
+    --accent-surface: #23322b;
+    --danger: #ffadb1;
+    --danger-surface: #352427;
+    --disabled-text: #a3ada6;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--text);
+  font: var(--text-body)/1.5 var(--font-sans);
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+h1 {
+  font-size: var(--text-title);
+}
+
+h2 {
+  font-size: var(--text-heading);
+}
+
+h3 {
+  font-size: var(--text-body);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.feedback {
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 2px solid var(--accent);
+  background: var(--accent-surface);
+}
+
+.feedback[role='alert'] {
+  color: var(--danger);
+  border-color: currentColor;
+  background: var(--danger-surface);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}

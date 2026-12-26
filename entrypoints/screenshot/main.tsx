@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Button } from '@/components/ui/button';
 import type { ScreenshotCommand, ScreenshotUpdate } from '@/lib/core/contracts';
-import '../session/style.css';
+import '@/components/ui/theme.css';
 import './style.css';
 
 function Screenshot() {
   const connection = useRef<chrome.runtime.Port>(null);
   const reviewing = useRef(false);
+  const requested = useRef(false);
+  const captureButton = useRef<HTMLButtonElement>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
+  const controlsButton = useRef<HTMLButtonElement>(null);
   const [ready, setReady] = useState(false);
   const [attached, setAttached] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<ScreenshotCommand['type']>();
+  const [failed, setFailed] = useState(false);
   const [status, setStatus] = useState('Connecting to BugTrace…');
   const [preview, setPreview] =
     useState<Extract<ScreenshotUpdate, { type: 'preview' }>>();
@@ -20,12 +26,15 @@ function Screenshot() {
     function disconnected() {
       connection.current = null;
       reviewing.current = false;
+      setPending(undefined);
+      setFailed(true);
       setPreview(undefined);
       setReady(false);
       setStatus('Reopen BugTrace to start a new review.');
     }
     function onUpdate(update: ScreenshotUpdate) {
-      setBusy(false);
+      setPending(undefined);
+      setFailed(update.type === 'error');
       reviewing.current = update.type === 'preview';
       setPreview(update.type === 'preview' ? update : undefined);
       switch (update.type) {
@@ -94,8 +103,23 @@ function Screenshot() {
     return () => window.clearTimeout(timer);
   }, [preview]);
 
+  useEffect(() => {
+    if (!requested.current || pending) return;
+    if (preview) attachButton.current?.focus();
+    else (captureButton.current ?? controlsButton.current)?.focus();
+  }, [preview, attached, pending, ready]);
+
   function request(command: ScreenshotCommand) {
-    setBusy(true);
+    requested.current = true;
+    setPending(command.type);
+    setFailed(false);
+    setStatus(
+      command.type === 'capture'
+        ? 'Capturing screenshot…'
+        : command.type === 'confirm'
+          ? 'Attaching screenshot…'
+          : 'Discarding screenshot…',
+    );
     setPreview(undefined);
     try {
       if (!connection.current) throw new Error('Popup disconnected');
@@ -103,6 +127,8 @@ function Screenshot() {
         command.type === 'capture' || command.type === 'confirm';
       connection.current.postMessage(command);
     } catch {
+      setPending(undefined);
+      setFailed(true);
       setReady(false);
       setStatus('Reopen BugTrace to start a new review.');
     }
@@ -110,58 +136,79 @@ function Screenshot() {
 
   return (
     <main className="screenshot-popup">
-      <h1>BugTrace screenshot</h1>
-      {status && <p role="status">{status}</p>}
-      {preview ? (
-        <>
-          <img src={preview.png} alt="Fixture viewport preview" />
-          <div className="actions">
-            <button
-              className="primary"
-              onClick={(event) => {
-                if (event.isTrusted)
-                  request({
-                    type: 'confirm',
-                    candidateId: preview.candidateId,
-                  });
-              }}
-            >
-              Attach screenshot
-            </button>
-            <button onClick={() => request({ type: 'discard' })}>
-              Discard
-            </button>
-          </div>
-        </>
-      ) : (
-        ready &&
-        !attached && (
+      <header>
+        <h1>BugTrace screenshot</h1>
+      </header>
+      <section className="screenshot-content" aria-label="Screenshot review">
+        {status && (
+          <p
+            className={failed || attached ? 'feedback' : 'muted'}
+            role={failed ? 'alert' : 'status'}
+          >
+            {status}
+          </p>
+        )}
+        {preview ? (
           <>
-            <p>
-              Clear secrets from the BugTrace fixture before capturing its
-              visible area.
-            </p>
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={(event) => {
-                if (event.isTrusted) request({ type: 'capture' });
-              }}
-            >
-              Capture fixture
-            </button>
+            <img src={preview.png} alt="Fixture viewport preview" />
+            <div className="actions">
+              <Button onClick={() => request({ type: 'discard' })}>
+                Discard
+              </Button>
+              <Button
+                ref={attachButton}
+                variant="primary"
+                onClick={(event) => {
+                  if (event.isTrusted)
+                    request({
+                      type: 'confirm',
+                      candidateId: preview.candidateId,
+                    });
+                }}
+              >
+                Attach screenshot
+              </Button>
+            </div>
           </>
-        )
-      )}
-      <button
-        onClick={() => {
-          void chrome.tabs
-            .create({ url: chrome.runtime.getURL('session.html') })
-            .then(() => window.close());
-        }}
-      >
-        Open recording controls
-      </button>
+        ) : (
+          ready &&
+          !attached &&
+          (!pending || pending === 'capture') && (
+            <>
+              <p>
+                Clear secrets from the BugTrace fixture before capturing its
+                visible area.
+              </p>
+              <Button
+                ref={captureButton}
+                disabled={Boolean(pending)}
+                variant="primary"
+                onClick={(event) => {
+                  if (event.isTrusted) request({ type: 'capture' });
+                }}
+              >
+                Capture fixture
+              </Button>
+            </>
+          )
+        )}
+      </section>
+      <footer>
+        <Button
+          ref={controlsButton}
+          onClick={() => {
+            void chrome.tabs
+              .create({ url: chrome.runtime.getURL('session.html') })
+              .then(() => window.close())
+              .catch(() => {
+                setFailed(true);
+                setStatus('Could not open recording controls. Try again.');
+              });
+          }}
+        >
+          Open recording controls
+        </Button>
+      </footer>
     </main>
   );
 }

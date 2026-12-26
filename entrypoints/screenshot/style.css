@@ -1,21 +1,44 @@
 .screenshot-popup {
   width: 380px;
-  padding: 1rem;
 }
 
-.screenshot-popup h1 {
-  font-size: 1.2rem;
+.screenshot-popup header,
+.screenshot-popup footer {
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-raised);
 }
 
-.screenshot-popup img {
+.screenshot-popup header {
+  border-bottom: 1px solid var(--border);
+}
+
+.screenshot-popup header h1 {
+  font-size: var(--text-heading);
+}
+
+.screenshot-popup footer {
+  border-top: 1px solid var(--border);
+}
+
+.screenshot-content {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.screenshot-content :is(.feedback, .actions) {
+  width: 100%;
+}
+
+.screenshot-content .actions {
+  justify-content: end;
+}
+
+.screenshot-content img {
   display: block;
   max-width: 100%;
-  max-height: 400px;
-  object-fit: contain;
-  margin-bottom: 0.75rem;
-}
-
-.screenshot-popup > button:last-child {
-  display: block;
-  margin-top: 0.75rem;
+  max-height: 24rem;
+  height: auto;
+  border: 1px solid var(--border);
 }

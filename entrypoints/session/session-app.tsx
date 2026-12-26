@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
 import type { Command, Report } from '@/lib/core/contracts';
 import { reportSchema } from '@/lib/core/contracts';
 import { serializeHtml, serializeJson } from '@/lib/core/report-export';
@@ -37,7 +38,7 @@ async function send<T>(command: Command): Promise<T> {
 
 function Fields({ entries }: { entries: [string, string][] }) {
   return (
-    <dl>
+    <dl className="fields">
       {entries.map(([label, value]) => (
         <div key={label}>
           <dt>{label}</dt>
@@ -76,21 +77,22 @@ function Viewer({
   revision,
   busy,
   onDelete,
+  deleteError,
 }: {
   id: string;
   revision: number;
   busy: boolean;
   onDelete: () => void;
+  deleteError?: string;
 }) {
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState('');
   const [exportError, setExportError] = useState('');
+  const [exportNotice, setExportNotice] = useState('');
   const [kind, setKind] = useState('all');
 
   useEffect(() => {
     let cancelled = false;
-    setReport(undefined);
-    setError('');
     void send<Report | null>({ type: 'report', sessionId: id }).then(
       (value) => {
         if (cancelled) return;
@@ -99,8 +101,10 @@ function Viewer({
           return;
         }
         const parsed = reportSchema.safeParse(value);
-        if (parsed.success) setReport(parsed.data);
-        else
+        if (parsed.success) {
+          setReport(parsed.data);
+          setError('');
+        } else
           setError(
             'The saved report does not match the BugTrace report format.',
           );
@@ -120,8 +124,10 @@ function Viewer({
   function exportReport(format: 'html' | 'json') {
     if (!report) return;
     setExportError('');
+    setExportNotice('');
     try {
       download(report, format);
+      setExportNotice(`${format.toUpperCase()} download started.`);
     } catch {
       setExportError(
         'Could not prepare the export. Refresh the report and try again.',
@@ -129,18 +135,19 @@ function Viewer({
     }
   }
 
-  if (error)
-    return (
-      <section className="panel">
-        <h2>Report</h2>
-        <p role="alert">{error}</p>
-      </section>
-    );
   if (!report)
     return (
-      <section className="panel">
-        <h2>Report</h2>
-        <p role="status">Loading report…</p>
+      <section className="report" aria-labelledby="report-heading">
+        <h2 id="report-heading">Report</h2>
+        {error ? (
+          <p className="feedback" role="alert">
+            {error}
+          </p>
+        ) : (
+          <p className="muted" role="status">
+            Loading report…
+          </p>
+        )}
       </section>
     );
   const events =
@@ -149,41 +156,126 @@ function Viewer({
       : report.events.filter((event) => event.kind === kind);
 
   return (
-    <section className="panel" aria-labelledby="report-heading">
-      <div className="section-head">
-        <h2 id="report-heading">Report</h2>
+    <section className="report" aria-labelledby="report-heading">
+      <div className="section-head report-header">
+        <div>
+          <h2 id="report-heading">Report</h2>
+          <p className="report-date muted">{timestamp(report.startedAt)}</p>
+        </div>
         <div className="actions">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => exportReport('html')}
-          >
+          <Button disabled={busy} onClick={() => exportReport('html')}>
             Export HTML
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => exportReport('json')}
-          >
+          </Button>
+          <Button disabled={busy} onClick={() => exportReport('json')}>
             Export JSON
-          </button>
-          <button
-            type="button"
-            className="danger"
+          </Button>
+          <Button
+            className="quiet-action"
+            variant="danger"
             disabled={busy}
             onClick={onDelete}
           >
             Delete report
-          </button>
+          </Button>
         </div>
       </div>
-      {exportError && <p role="alert">{exportError}</p>}
-      <h3>Recording details</h3>
-      <Fields entries={reportFields(report)} />
-      <h3>Coverage</h3>
-      <Coverage coverage={report.coverage} />
+      {deleteError && (
+        <p className="feedback" role="alert">
+          {deleteError}
+        </p>
+      )}
+      {exportError && (
+        <p className="feedback" role="alert">
+          {exportError}
+        </p>
+      )}
+      {exportNotice && (
+        <p className="feedback" role="status">
+          {exportNotice}
+        </p>
+      )}
+      <details className="report-details">
+        <summary>
+          Recording details and coverage
+          {coverageFields(report.coverage).length > 0 && (
+            <span className="coverage-note"> · Capture gaps recorded</span>
+          )}
+        </summary>
+        <div className="report-details-body">
+          <Fields entries={reportFields(report)} />
+          <h3>Coverage</h3>
+          <Coverage coverage={report.coverage} />
+        </div>
+      </details>
+      <section className="timeline" aria-labelledby="timeline-heading">
+        <div className="section-head">
+          <div>
+            <h3 id="timeline-heading">Timeline</h3>
+            <p role="status" className="muted timeline-count">
+              {events.length} of {report.events.length} saved events
+            </p>
+          </div>
+          <label className="event-filter">
+            Event kind
+            <select
+              value={kind}
+              onChange={(event) => setKind(event.target.value)}
+            >
+              <option value="all">All events</option>
+              {Object.entries(eventKinds).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {events.length ? (
+          <div
+            className="table-wrap"
+            tabIndex={0}
+            role="region"
+            aria-label="Timeline rows"
+          >
+            <table aria-label="Timeline">
+              <thead>
+                <tr>
+                  {timelineColumns.map((column) => (
+                    <th key={column} scope="col">
+                      {column}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {events.map((event) => {
+                  const row = eventRow(event);
+                  return (
+                    <tr key={event.seq}>
+                      <td>{row.sequence}</td>
+                      <td>{row.offset}</td>
+                      <td>{row.kind}</td>
+                      <td>{row.page}</td>
+                      <td>{row.source}</td>
+                      <td>
+                        <Fields entries={row.details} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="empty-state">
+            {report.events.length
+              ? 'No events match this filter.'
+              : 'No events were saved.'}
+          </p>
+        )}
+      </section>
       {report.image && (
-        <>
+        <section className="attachment">
           <h3>{report.image.png ? 'Screenshot' : 'Attachment metadata'}</h3>
           {report.image.png && (
             <img
@@ -193,65 +285,7 @@ function Viewer({
             />
           )}
           <Fields entries={imageFields(report.image)} />
-        </>
-      )}
-      <div className="section-head timeline-head">
-        <h3>Timeline</h3>
-        <label>
-          Event kind
-          <select
-            value={kind}
-            onChange={(event) => setKind(event.target.value)}
-          >
-            <option value="all">All events</option>
-            {Object.entries(eventKinds).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <p role="status" className="muted">
-        {events.length} of {report.events.length} saved events
-      </p>
-      {events.length ? (
-        <div className="table-wrap">
-          <table aria-label="Timeline">
-            <thead>
-              <tr>
-                {timelineColumns.map((column) => (
-                  <th key={column} scope="col">
-                    {column}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {events.map((event) => {
-                const row = eventRow(event);
-                return (
-                  <tr key={event.seq}>
-                    <td>{row.sequence}</td>
-                    <td>{row.offset}</td>
-                    <td>{row.kind}</td>
-                    <td>{row.page}</td>
-                    <td>{row.source}</td>
-                    <td>
-                      <Fields entries={row.details} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p>
-          {report.events.length
-            ? 'No events match this filter.'
-            : 'No events were saved.'}
-        </p>
+        </section>
       )}
     </section>
   );
@@ -271,10 +305,23 @@ export function SessionApp() {
   const [historyError, setHistoryError] = useState('');
   const [selected, setSelected] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState('');
+  const [actionError, setActionError] = useState<{
+    action: 'stop' | 'delete' | 'delete-all';
+    message: string;
+  }>();
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
   const lastId = status?.last?.id;
+  const historyHeading = useRef<HTMLHeadingElement>(null);
+  const reportRegion = useRef<HTMLDivElement>(null);
+  const focusReportOnSelect = useRef(false);
+
+  useEffect(() => {
+    if (selected && focusReportOnSelect.current) {
+      focusReportOnSelect.current = false;
+      reportRegion.current?.focus();
+    }
+  }, [selected]);
 
   useEffect(() => {
     let cancelled = false;
@@ -319,7 +366,7 @@ export function SessionApp() {
           setHistoryError('');
           setHistory(rows);
           setSelected((id) =>
-            rows.some((row) => row.sessionId === id) ? id : undefined,
+            rows.some((row) => row.sessionId === id) ? id : rows[0]?.sessionId,
           );
         }
       },
@@ -339,17 +386,18 @@ export function SessionApp() {
     command: Extract<Command, { type: 'stop' | 'delete' | 'delete-all' }>,
   ) {
     setBusy(true);
-    setActionError('');
+    setActionError(undefined);
     setNotice('');
     try {
       if (command.type === 'stop') {
         const final = await send<SessionStatus | null>(command);
-        if (final?.state === 'final') setSelected(final.id);
+        if (final?.state === 'final') openReport(final.id);
       } else {
         const result = await send<{ deleted: boolean }>(command);
         if (!result?.deleted)
           throw new Error('Could not delete local reports.');
         setSelected(undefined);
+        historyHeading.current?.focus();
         setNotice(
           command.type === 'delete'
             ? 'Report deleted.'
@@ -357,14 +405,25 @@ export function SessionApp() {
         );
       }
     } catch (error) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : 'Could not complete the action. Try again.',
-      );
+      setActionError({
+        action: command.type,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Could not complete the action. Try again.',
+      });
     } finally {
       setRevision((previous) => previous + 1);
       setBusy(false);
+    }
+  }
+
+  function openReport(id: string) {
+    setActionError(undefined);
+    if (selected === id) reportRegion.current?.focus();
+    else {
+      focusReportOnSelect.current = true;
+      setSelected(id);
     }
   }
 
@@ -379,112 +438,192 @@ export function SessionApp() {
   }
 
   return (
-    <main>
-      <header>
-        <h1>BugTrace</h1>
-      </header>
-      <section className="panel" aria-labelledby="recording-heading">
-        <div className="section-head">
-          <h2 id="recording-heading">Recording</h2>
-          <div className="actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={busy || !status?.active}
-              onClick={() => {
-                if (status?.active)
-                  void change({ type: 'stop', sessionId: status.active.id });
-              }}
-            >
-              Stop recording
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setActionError('');
-                setRevision((previous) => previous + 1);
-              }}
-            >
-              Refresh
-            </button>
-          </div>
+    <>
+      <header className="app-header">
+        <div className="layout">
+          <h1>BugTrace</h1>
         </div>
-        <p className="recording-state" role="status">
-          {status ? recordingLabel(status) : 'Checking recording status…'}
-        </p>
-        {status?.error && <p role="alert">{status.error}</p>}
-        {status?.active ? (
-          <>
-            <p>Started {timestamp(status.active.startedAt)}</p>
-            <Coverage coverage={status.active.coverage} />
-          </>
-        ) : (
-          <p>
-            To start, click the BugTrace toolbar action while viewing a
-            supported HTTP or HTTPS tab.
-          </p>
-        )}
-        <p className="muted">{captureScope}</p>
-      </section>
-      <div className="workspace">
-        <section className="panel history" aria-labelledby="history-heading">
-          <h2 id="history-heading">Local history</h2>
-          <p className="muted">
-            Saved in this Chrome profile for up to 30 days, subject to a
-            25-report and 50 MiB limit.
-          </p>
-          {historyError && <p role="alert">{historyError}</p>}
-          {actionError && <p role="alert">{actionError}</p>}
-          {notice && <p role="status">{notice}</p>}
-          {history?.length ? (
-            <>
-              <ul aria-label="Saved reports">
-                {history.map((row) => (
-                  <li key={row.sessionId}>
-                    <button
-                      type="button"
-                      className="report-link"
-                      disabled={busy}
-                      aria-current={
-                        selected === row.sessionId ? 'true' : undefined
-                      }
-                      onClick={() => {
-                        setNotice('');
-                        setSelected(row.sessionId);
-                      }}
-                    >
-                      <span>{timestamp(row.startedAt)}</span>
-                      <span>{words(row.endReason)}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <button
-                type="button"
-                className="danger"
-                disabled={busy}
-                onClick={() => confirmDelete()}
+      </header>
+      <main className="layout">
+        <section className="recording" aria-labelledby="recording-heading">
+          <div className="section-head recording-toolbar">
+            <div>
+              <h2 id="recording-heading">Recording</h2>
+              <p
+                className="recording-state"
+                role="status"
+                data-active={Boolean(status?.active)}
               >
-                Delete all reports
-              </button>
-            </>
-          ) : history ? (
-            <p>No saved reports.</p>
-          ) : (
-            !historyError && <p role="status">Loading history…</p>
+                {status?.error && !status.active
+                  ? 'Recording status unavailable'
+                  : status
+                    ? recordingLabel(status)
+                    : 'Checking recording status…'}
+              </p>
+            </div>
+            <div className="actions">
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  setActionError(undefined);
+                  setRevision((previous) => previous + 1);
+                }}
+              >
+                Refresh
+              </Button>
+              <Button
+                variant="primary"
+                disabled={busy || !status?.active}
+                onClick={() => {
+                  if (status?.active)
+                    void change({ type: 'stop', sessionId: status.active.id });
+                }}
+              >
+                Stop recording
+              </Button>
+            </div>
+          </div>
+          {status?.error && (
+            <p className="feedback" role="alert">
+              {status.error}
+            </p>
           )}
+          {actionError?.action === 'stop' && (
+            <p className="feedback" role="alert">
+              {actionError.message}
+            </p>
+          )}
+          {status?.active && (
+            <div className="recording-details muted">
+              <p>Started {timestamp(status.active.startedAt)}</p>
+              <Coverage coverage={status.active.coverage} />
+            </div>
+          )}
+          {history &&
+            history.length > 0 &&
+            status &&
+            !status.active &&
+            !status.error && (
+              <p className="recording-hint muted">
+                Start a recording from the BugTrace toolbar action on the page
+                you want to capture.
+              </p>
+            )}
+          <details className="capture-scope">
+            <summary>Capture scope</summary>
+            <p className="muted">{captureScope}</p>
+          </details>
         </section>
-        {selected && (
-          <Viewer
-            key={selected}
-            id={selected}
-            revision={revision}
-            busy={busy}
-            onDelete={() => confirmDelete(selected)}
-          />
-        )}
-      </div>
-    </main>
+        <div className="workspace">
+          <section className="history" aria-labelledby="history-heading">
+            <h2 id="history-heading" ref={historyHeading} tabIndex={-1}>
+              Local history
+            </h2>
+            {historyError && (
+              <p className="feedback" role="alert">
+                {historyError}
+              </p>
+            )}
+            {actionError?.action === 'delete-all' && (
+              <p className="feedback" role="alert">
+                {actionError.message}
+              </p>
+            )}
+            {notice && (
+              <p className="feedback" role="status">
+                {notice}
+              </p>
+            )}
+            {history?.length ? (
+              <>
+                <ul aria-label="Saved reports">
+                  {history.map((row) => (
+                    <li key={row.sessionId}>
+                      <Button
+                        className="report-link"
+                        disabled={busy}
+                        aria-current={
+                          selected === row.sessionId ? 'true' : undefined
+                        }
+                        onClick={() => {
+                          setNotice('');
+                          openReport(row.sessionId);
+                        }}
+                      >
+                        <span>{timestamp(row.startedAt)}</span>
+                        <span>{words(row.endReason)}</span>
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <Button
+                  className="quiet-action"
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => confirmDelete()}
+                >
+                  Delete all reports
+                </Button>
+              </>
+            ) : history ? (
+              <p className="muted">No saved reports.</p>
+            ) : (
+              !historyError && (
+                <p className="muted" role="status">
+                  Loading history…
+                </p>
+              )
+            )}
+            <p className="muted retention">
+              Saved in this Chrome profile for up to 30 days, with limits of 25
+              reports and 50 MiB.
+            </p>
+          </section>
+          {selected ? (
+            <div
+              className="report-region"
+              ref={reportRegion}
+              tabIndex={-1}
+              aria-label="Report viewer"
+              role="region"
+            >
+              <Viewer
+                key={selected}
+                id={selected}
+                revision={revision}
+                busy={busy}
+                onDelete={() => confirmDelete(selected)}
+                deleteError={
+                  actionError?.action === 'delete'
+                    ? actionError.message
+                    : undefined
+                }
+              />
+            </div>
+          ) : (
+            history?.length === 0 &&
+            !historyError &&
+            status &&
+            !status.error && (
+              <section
+                className="report report-intro"
+                aria-labelledby="report-heading"
+              >
+                <h2 id="report-heading">
+                  {status.active
+                    ? 'Your recording is in progress'
+                    : 'Make your first recording'}
+                </h2>
+                <p className="muted">
+                  {status.active
+                    ? 'Reproduce the issue in the recorded tab, then stop recording to review and export the report.'
+                    : 'Open the page you want to record, then click BugTrace in the Chrome Extensions menu. Reproduce the issue and return here to stop.'}
+                </p>
+              </section>
+            )
+          )}
+        </div>
+      </main>
+    </>
   );
 }
