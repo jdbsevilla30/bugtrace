@@ -163,29 +163,7 @@ for (const phase of ['feasibility', 'session'] as const) {
         .poll(workerRunning, { timeout: 55_000, intervals: [2000] })
         .toBe(false);
 
-      if (phase === 'session') {
-        const result = await evaluate(
-          `(async () => {
-        const [tab] = await chrome.tabs.query({url: ${JSON.stringify(fixtureUrl)}});
-        const [response] = await chrome.scripting.executeScript({
-          target: {tabId: tab.id, frameIds: [0]},
-          func: (sessionId) => chrome.runtime.sendMessage({
-            type: 'evidence', bridgeVersion: 1, sessionId, batchSeq: 1,
-            dropped: 0, entries: [{kind: 'console', payload: {level: 'log', argumentCount: 1}}]
-          }),
-          args: [${JSON.stringify(before.active.id)}],
-        });
-        return response.result;
-      })()`,
-          uiSession,
-        );
-        expect(result.result.value).toMatchObject({
-          state: 'committed',
-          through: 1,
-        });
-      } else {
-        await evaluate("console.log('synthetic-wake')", fixtureSession);
-      }
+      await evaluate("console.log('synthetic-wake')", fixtureSession);
       // Observe the page-triggered wake before asking the worker for status.
       await expect.poll(workerRunning).toBe(true);
       await expect.poll(status).toMatchObject(

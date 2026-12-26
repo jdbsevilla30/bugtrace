@@ -30,6 +30,14 @@ export class EvidenceBuffer {
     return this.pending.length >= limits.batch;
   }
 
+  get hasWork() {
+    return Boolean(this.retry || this.pending.length || this.dropped);
+  }
+
+  get isClosed() {
+    return this.closed;
+  }
+
   close() {
     this.closed = true;
     this.pending.length = 0;

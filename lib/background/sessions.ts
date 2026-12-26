@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { attachCapture, detachCapture } from '../capture/adapters';
 import {
   endReason,
   environmentSchema,
@@ -125,6 +126,7 @@ export class Sessions {
       this.lease = ending;
       // The volatile intent allows recovery if IndexedDB is temporarily unavailable.
       await this.save(ending).catch(() => {});
+      await detachCapture(ending);
     }
     const final = await this.repository.finalize(id, reason);
     await this.retire(final);
@@ -132,6 +134,7 @@ export class Sessions {
   }
 
   private async retire(final: SessionStatus | undefined) {
+    if (this.lease && !this.lease.ending) await detachCapture(this.lease);
     this.last = final;
     await this.clearLease();
     this.pendingEnd = undefined;
@@ -149,6 +152,21 @@ export class Sessions {
       : `${storageMessage} Refresh BugTrace to retry saving earlier commits.`;
     await this.badge('!');
     return { error: this.fault };
+  }
+
+  private async attach(lease: Lease) {
+    const complete = await attachCapture(lease).catch(() => undefined);
+    if (complete === undefined) {
+      await this.finish(lease.id, 'adapter-unavailable');
+      return false;
+    }
+    if (!complete)
+      await this.repository.recordCoverage(
+        lease.id,
+        'adapter-unavailable',
+        null,
+      );
+    return true;
   }
 
   private async reconcileTarget(signal?: TabSignal, actionTab?: number) {
@@ -193,6 +211,7 @@ export class Sessions {
         await this.finish(lease.id, 'access-lost');
         return;
       }
+      await detachCapture(lease);
       await this.save({
         ...lease,
         documentId: doc.documentId,
@@ -203,6 +222,7 @@ export class Sessions {
     if (this.lease && draft.page !== this.lease.page) {
       const final = await this.repository.rebind(lease.id, this.lease.page);
       if (final) await this.retire(final);
+      else await this.attach(this.lease);
     }
   }
 
@@ -258,23 +278,37 @@ export class Sessions {
       await this.badge('!');
       return { unavailable: true };
     }
-    const platform = await chrome.runtime.getPlatformInfo();
+    const platform = await chrome.runtime
+      .getPlatformInfo()
+      .catch(() => undefined);
+    const brands = (
+      navigator as Navigator & {
+        userAgentData?: { brands: readonly { brand: string }[] };
+      }
+    ).userAgentData?.brands;
+    const browser = brands?.some(({ brand }) => brand === 'Google Chrome')
+      ? 'chrome'
+      : brands?.some(({ brand }) => brand === 'Chromium')
+        ? 'chromium'
+        : /\bChrome\//.test(navigator.userAgent)
+          ? 'chrome'
+          : null;
+    const families: Partial<Record<chrome.runtime.PlatformOs, string>> = {
+      win: 'windows',
+      mac: 'mac',
+      linux: 'linux',
+      cros: 'chromeos',
+      android: 'android',
+    };
+    const { shape } = environmentSchema;
     const id = crypto.randomUUID();
     const environment = environmentSchema.parse({
-      browser: /\bChrome\//.test(navigator.userAgent) ? 'chrome' : null,
-      os:
-        {
-          win: 'windows',
-          mac: 'mac',
-          linux: 'linux',
-          cros: 'chromeos',
-          android: 'android',
-        }[platform.os as 'win' | 'mac' | 'linux' | 'cros' | 'android'] ??
-        'other',
-      viewportWidth: doc.width > 0 ? doc.width : null,
-      viewportHeight: doc.height > 0 ? doc.height : null,
+      browser,
+      os: platform ? (families[platform.os] ?? 'other') : null,
+      viewportWidth: shape.viewportWidth.safeParse(doc.width).data ?? null,
+      viewportHeight: shape.viewportHeight.safeParse(doc.height).data ?? null,
       devicePixelRatio:
-        doc.pixelRatio > 0 && doc.pixelRatio <= 100 ? doc.pixelRatio : null,
+        shape.devicePixelRatio.safeParse(doc.pixelRatio).data ?? null,
     });
     this.pendingEnd = { id, reason: 'interrupted' };
     const startedAt = await this.repository.create(id, environment);
@@ -290,6 +324,11 @@ export class Sessions {
     this.pendingEnd = undefined;
     this.fault = undefined;
     this.last = undefined;
+    if (!this.lease || !(await this.attach(this.lease))) {
+      this.fault = 'Could not attach diagnostic capture to this document.';
+      await this.badge('!');
+      return { unavailable: true };
+    }
     await this.badge('ON');
     return { started: true };
   }

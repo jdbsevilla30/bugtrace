@@ -68,7 +68,11 @@ export default defineBackground(() => {
       void run(() => sessions.command(command.data)).then(reply);
       return true;
     }
-    if (!sessions.accepts(sender)) return;
+    if (!sessions.accepts(sender)) {
+      if (sender.tab && sender.frameId === 0 && sender.documentId)
+        reply({ state: 'inactive' });
+      return;
+    }
     if (ingestPending) {
       reply({ state: 'retry' });
       return;
