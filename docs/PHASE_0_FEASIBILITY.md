@@ -28,6 +28,20 @@ A disposable copy declared optional HTTP access for loopback only. The test invo
 
 Chrome supports a narrow runtime grant in the tested setup, but the opt-in did not start network capture in the live worker. Removing the optional grant also left callback delivery on the action-granted tab. Defer network evidence for the MVP. A future implementation would need a reliable readiness check after opt-in and an application-level cutoff that stops accepting evidence immediately on revocation or session end. The evaluated grant used HTTP loopback. HTTPS sites and a production consent flow remain unverified. [Chrome permissions API](https://developer.chrome.com/docs/extensions/reference/api/permissions) · [Chromium permission lifecycle](https://chromium.googlesource.com/chromium/src/+/HEAD/extensions/docs/permissions.md)
 
+## Phase 4 gate follow-up
+
+The feasibility build from Phase 3 (`7d81cc2`) was retested in headed Chrome Stable 159.0.8154.113 and Playwright Chromium 161.0.8219.4. Both accepted the clean fixture image. Both rejected confirmation after cancellation, review-page reload, focus loss, tab activation or a target reload. Both refused a top-level credential field and browser fullscreen.
+
+| Required safeguard | Observation in both browsers |
+| --- | --- |
+| Refuse frame content that the extension cannot assess | The probe returned a PNG preview with a cross-origin iframe inside a closed shadow root. Its document-level selector missed the frame. |
+| Refuse unsupported view modes | The probe returned a PNG preview in Chrome Split View. Chrome reported a split-view ID on the active fixture tab. The fullscreen check did not cover Split View. |
+| Establish source identity before preview | The probe matched the active fixture tab and document around capture. The PNG result provided no tab or document ID, and the controlled viewport marker is specific to the fixture. The production safeguard for arbitrary pages remains unverified. [Chrome Tabs API](https://developer.chrome.com/docs/extensions/reference/api/tabs#method-captureVisibleTab) |
+
+The Phase 4 gate is blocked. Approval accepts residual pixel and timing risk after the required safeguards pass. The observed frame and view-mode cases failed those safeguards. The product decision is whether to approve a controlled scope limited to the bundled secret-free loopback fixture in a single normal, non-split Chrome tab, or to defer screenshots until arbitrary-page safeguards pass under the approved permissions.
+
+To require the observed frame and view-mode checks to pass, build the feasibility extension, set `BUGTRACE_REQUIRE_SCREENSHOT_GATE=1`, and run `npx playwright test tests/probe.browser.ts`. The strict run is expected to fail while the probe returns either unsafe preview. The normal regression suite records the gaps while checking the existing behavior.
+
 ## Reproduce
 
 Run `npm ci`, `npm run build`, `node scripts/check-manifest.mjs`, `npx playwright install chromium` and `npm run test:browser`. The browser command builds the feasibility extension separately at `.output/feasibility/chrome-mv3`. Its smoke test reports the recorded network gap, and setting `BUGTRACE_REQUIRE_NETWORK=1` makes missing network outcomes a test failure.

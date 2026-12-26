@@ -180,6 +180,149 @@ test('probes the MV3 build with a temporary action grant', async () => {
       expect(await send('capture')).toHaveProperty('error');
     });
 
+    await test.step('check cancellation, focus and browser fullscreen', async () => {
+      await fixture.locator('input').evaluateAll((inputs) => {
+        for (const input of inputs) input.remove();
+      });
+      const capture = ui.getByRole('button', { name: 'Capture fixture' });
+      const preview = ui.getByRole('img', {
+        name: 'Captured fixture viewport',
+      });
+      await capture.evaluate((button: HTMLButtonElement) => button.click());
+      await expect(preview).toBeVisible();
+      await ui
+        .getByRole('button', { name: 'Discard' })
+        .evaluate((button: HTMLButtonElement) => button.click());
+      await expect(preview).toHaveCount(0);
+      expect(await send('review')).toEqual({ reviewed: false });
+
+      await delay(1050);
+      await capture.evaluate((button: HTMLButtonElement) => button.click());
+      await expect(preview).toBeVisible();
+      await ui.reload();
+      expect(await send('review')).toEqual({ reviewed: false });
+
+      const windowId = await ui.evaluate(async () => {
+        const tab = await chrome.tabs.getCurrent();
+        if (!tab) throw new Error('Probe window unavailable.');
+        return tab.windowId;
+      });
+      await delay(1050);
+      expect(await send('capture')).toHaveProperty('png');
+      const otherWindow = await ui.evaluate(async () => {
+        const opened = await chrome.windows.create({ focused: true });
+        if (opened?.id === undefined)
+          throw new Error('Test window unavailable.');
+        return opened.id;
+      });
+      try {
+        await expect
+          .poll(() =>
+            ui.evaluate(
+              async (id) => (await chrome.windows.get(id)).focused,
+              otherWindow,
+            ),
+          )
+          .toBe(true);
+        expect(await send('review')).toEqual({ reviewed: false });
+        expect(await send('capture')).toHaveProperty('error');
+      } finally {
+        await ui.evaluate((id) => chrome.windows.remove(id), otherWindow);
+        await fixture.bringToFront();
+      }
+
+      await ui.evaluate(
+        (id) => chrome.windows.update(id, { state: 'fullscreen' }),
+        windowId,
+      );
+      try {
+        await expect
+          .poll(() =>
+            ui.evaluate(
+              async (id) => (await chrome.windows.get(id)).state,
+              windowId,
+            ),
+          )
+          .toBe('fullscreen');
+        await delay(1050);
+        expect(await send('capture')).toEqual({
+          error: 'Target is unavailable or has a sensitive surface.',
+        });
+      } finally {
+        await ui.evaluate(
+          (id) => chrome.windows.update(id, { state: 'normal' }),
+          windowId,
+        );
+      }
+    });
+
+    await test.step('measure open screenshot safeguards with synthetic surfaces', async () => {
+      const unknownSurfaces: string[] = [];
+      const frameUrl = 'http://127.0.0.1:43118/frame';
+      await fixture.evaluate(async (src) => {
+        const host = document.createElement('div');
+        host.id = 'closed-frame-host';
+        const root = host.attachShadow({ mode: 'closed' });
+        const frame = document.createElement('iframe');
+        const loaded = new Promise<void>((resolve) => {
+          frame.addEventListener('load', () => resolve(), { once: true });
+        });
+        frame.src = src;
+        root.append(frame);
+        document.body.append(host);
+        await loaded;
+      }, frameUrl);
+      expect(fixture.frames().some((frame) => frame.url() === frameUrl)).toBe(
+        true,
+      );
+      if ('png' in (await send<object>('capture'))) {
+        unknownSurfaces.push('cross-origin iframe in closed shadow DOM');
+        await send('discard');
+      }
+      await fixture
+        .locator('#closed-frame-host')
+        .evaluate((host) => host.remove());
+
+      const splitId = await ui.evaluate(async () => {
+        const probeTab = await chrome.tabs.getCurrent();
+        if (probeTab?.id === undefined)
+          throw new Error('Probe tab unavailable.');
+        const [active] = await chrome.tabs.query({
+          active: true,
+          windowId: probeTab.windowId,
+        });
+        if (active?.id === undefined || active.id === probeTab.id)
+          throw new Error('Fixture tab is not active.');
+        return chrome.tabs.createSplit([probeTab.id, active.id]);
+      });
+      try {
+        await fixture.bringToFront();
+        expect(
+          await ui.evaluate(async () => {
+            const probeTab = await chrome.tabs.getCurrent();
+            const [active] = await chrome.tabs.query({
+              active: true,
+              windowId: probeTab?.windowId,
+            });
+            return active?.splitViewId;
+          }),
+        ).toBe(splitId);
+        await delay(1050);
+        if ('png' in (await send<object>('capture'))) {
+          unknownSurfaces.push('Chrome Split View');
+          await send('discard');
+        }
+      } finally {
+        await ui.evaluate((id) => chrome.tabs.unsplit(id), splitId);
+        await fixture.bringToFront();
+      }
+
+      console.log('Screenshot safeguards still open:', unknownSurfaces);
+      if (process.env.BUGTRACE_REQUIRE_SCREENSHOT_GATE === '1') {
+        expect(unknownSurfaces).toEqual([]);
+      }
+    });
+
     await fixture.locator('#cross-origin').click();
     await expect.poll(status).toMatchObject({ active: false });
     expect(await send('try-without-grant')).toEqual({
