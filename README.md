@@ -2,20 +2,36 @@
 
 BugTrace is a Chrome extension for recording and sharing the steps around a browser bug. It captures console levels, JavaScript error categories, interactions, and navigation from one HTTP or HTTPS tab. Reports stay in your Chrome profile and export as standalone HTML or versioned JSON.
 
-## Install locally
+## Set up BugTrace in Chrome
 
-Use Node.js 26.13.1 and desktop Chrome. From the repository root, install the dependencies and build the extension.
+BugTrace is currently available as an unpacked extension you build from this repository.
+
+### 1. Get the source and build
+
+Use desktop Google Chrome and Node.js 26.13.1 with npm. The repository pins the Node.js version in [`.node-version`](.node-version). You need access to the GitHub repository while it is private.
+
+If you have Git installed, run these commands in a terminal.
 
 ```sh
+git clone https://github.com/jdbsevilla30/bugtrace.git
+cd bugtrace
 npm ci
 npm run build
 ```
 
-1. Open `chrome://extensions` and turn on **Developer mode**.
-2. Select **Load unpacked** and choose the repository's `.output/chrome-mv3` folder.
-3. Open Chrome's **Extensions** menu and pin **BugTrace** for quick access.
+If you prefer to skip Git, open the **Code** menu on GitHub and choose **Download ZIP**, extract the archive, and run `npm ci` and `npm run build` from the extracted folder that contains `package.json`.
 
-After rebuilding, click **Reload** on the BugTrace entry at `chrome://extensions`.
+### 2. Load the extension
+
+1. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
+2. Click **Load unpacked** and select `.output/chrome-mv3` inside your BugTrace folder. Select the folder that contains the generated `manifest.json`.
+3. Open Chrome's **Extensions** menu and pin **BugTrace** to the toolbar.
+
+### 3. Try a recording
+
+Open an HTTP or HTTPS page, click **BugTrace**, and choose **Start recording**. Interact with the page, reopen the popup, and choose **Stop recording**, then **View reports**. The [local fixture](#try-it-on-the-local-fixture) lets you try JavaScript errors, failed API requests, and screenshot review.
+
+To update an unpacked installation, get the latest source, run `npm ci` and `npm run build` again, then click **Reload** on the BugTrace card at `chrome://extensions`.
 
 ## Record and share a bug
 
