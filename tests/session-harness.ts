@@ -5,17 +5,14 @@ import { fixtureOrigin, fixturePath } from '../lib/probe';
 
 export const fixtureUrl = fixtureOrigin + fixturePath;
 
-export async function openScreenshotPopup(
-  cdp: CDPSession,
-  action: () => Promise<void>,
-) {
+export async function openPopup(cdp: CDPSession, action: () => Promise<void>) {
   await action();
   let targetId: string | undefined;
   await expect
     .poll(async () => {
       const { targetInfos } = await cdp.send('Target.getTargets');
       targetId = targetInfos.find(({ url }) =>
-        url.endsWith('/screenshot.html'),
+        url.endsWith('/popup.html'),
       )?.targetId;
       return targetId;
     })
@@ -80,6 +77,7 @@ export async function openScreenshotPopup(
       (target) => target.targetId === targetId,
     );
   return {
+    width: () => evaluate<number>('document.documentElement.clientWidth'),
     text: () => evaluate<string>("document.body?.innerText ?? ''"),
     image: () =>
       evaluate<string | undefined>('document.querySelector("img")?.src'),
@@ -150,10 +148,19 @@ export async function launch(
         targetId: target.targetId,
       });
     }
+    const popup = (page: Page) => openPopup(cdp, () => action(page));
+    async function startRecording(page: Page) {
+      const controls = await popup(page);
+      await controls.ready('Start recording');
+      await controls.click('Start recording');
+      await controls.ready('Stop recording');
+      await controls.close();
+      await controls.closed();
+    }
     async function start() {
       const fixture = await context.newPage();
       await fixture.goto(fixtureUrl);
-      await action(fixture);
+      await startRecording(fixture);
       await expect.poll(status).toMatchObject({ active: { eventCount: 0 } });
       const sessionId: string = (await status()).active.id;
       return { fixture, sessionId };
@@ -179,7 +186,8 @@ export async function launch(
       cdp,
       context,
       ui,
-      action,
+      popup,
+      startRecording,
       start,
       batch,
       send,

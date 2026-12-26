@@ -6,6 +6,7 @@ const manifest = JSON.parse(
 );
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.incognito, 'not_allowed');
+assert.equal(manifest.action.default_popup, 'popup.html');
 assert.deepEqual(manifest.permissions.sort(), [
   'activeTab',
   'scripting',

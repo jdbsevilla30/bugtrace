@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { limits, reportSchema, type BridgeBatch } from '../lib/core/contracts';
 
-import { fixtureUrl, launch, openScreenshotPopup } from './session-harness';
+import { fixtureUrl, launch } from './session-harness';
 
 async function verifyOfflineReport(
   path: string,
@@ -214,9 +214,29 @@ async function database(
 test('BT-01 serializes Start and Stop, rebinds reloads and preserves evidence on tab exits', async () => {
   const app = await launch('');
   try {
-    const { fixture, sessionId } = await app.start();
-    await app.action(fixture);
-    await app.action(fixture);
+    const unsupported = await app.popup(app.ui);
+    await expect.poll(unsupported.text).toContain('Open an HTTP or HTTPS page');
+    expect((await app.status()).active).toBeUndefined();
+    await unsupported.close();
+    await unsupported.closed();
+
+    const fixture = await app.context.newPage();
+    await fixture.goto(fixtureUrl);
+    const tabCount = app.context.pages().length;
+    let popup = await app.popup(fixture);
+    await popup.ready('Start recording');
+    expect(await popup.width()).toBe(336);
+    expect((await app.status()).active).toBeUndefined();
+    expect(app.context.pages()).toHaveLength(tabCount);
+    await popup.click('Start recording');
+    await popup.ready('Stop recording');
+    const { id: sessionId } = (await app.status()).active;
+    await popup.close();
+    await popup.closed();
+    popup = await app.popup(fixture);
+    await popup.ready('Stop recording');
+    await popup.close();
+    await popup.closed();
     expect((await app.status()).active.id).toBe(sessionId);
     expect(await app.history()).toEqual([]);
     expect(await app.batch(fixture, evidence(sessionId, 1))).toMatchObject({
@@ -570,7 +590,7 @@ test('BT-02, BT-04 and BT-05 capture structural diagnostics, reattach and tear d
       devicePixelRatio,
     }));
     const earliestStart = Date.now();
-    await app.action(fixture);
+    await app.startRecording(fixture);
     await expect.poll(app.status).toMatchObject({ active: { eventCount: 0 } });
     const active = (await app.status()).active;
     const relayInstalled = () =>
@@ -799,7 +819,7 @@ test('diagnostic console bursts stay bounded and report known overflow', async (
       console.log = () => {};
     });
     await fixture.goto(fixtureUrl);
-    await app.action(fixture);
+    await app.startRecording(fixture);
     await expect.poll(app.status).toMatchObject({ active: { eventCount: 0 } });
     await fixture.evaluate(() => {
       for (let index = 0; index < 10_000; index++)
@@ -828,7 +848,7 @@ test('BT-07 through BT-09 filter and export real evidence as local, inert files'
     await fixture.goto(
       fixtureUrl + '?synthetic-query-secret#synthetic-fragment-secret',
     );
-    await app.action(fixture);
+    await app.startRecording(fixture);
     await expect.poll(app.status).toMatchObject({ active: { eventCount: 0 } });
     const { id: sessionId } = (await app.status()).active;
 
@@ -869,17 +889,15 @@ test('BT-07 through BT-09 filter and export real evidence as local, inert files'
     const beforeReload = await committed();
     await fixture.reload();
     await expect.poll(committed).toBeGreaterThan(beforeReload);
+    const popup = await app.popup(fixture);
+    await popup.ready('Stop recording');
+    expect(await popup.text()).toContain('saved events');
+    await popup.click('Stop recording');
+    await expect.poll(popup.text).toContain('Recording ended (stopped)');
     const opened = app.context.waitForEvent('page');
-    await app.action(fixture);
+    await popup.ready('View reports');
+    await popup.click('View reports');
     const controls = await opened;
-    await expect(controls.getByText(/^Recording ·/)).toBeVisible();
-    await expect(
-      controls.getByText('reinjecting', { exact: true }),
-    ).toBeVisible();
-    await controls.getByRole('button', { name: 'Stop recording' }).click();
-    await expect(
-      controls.getByText(/^Recording ended \(stopped\)/),
-    ).toBeVisible();
     await expect(
       controls.getByRole('heading', { name: 'Report', exact: true }),
     ).toBeVisible();
@@ -983,7 +1001,7 @@ test('BT-06, BT-08 and BT-09 attach only a reviewed fixture PNG and export it of
   const app = await launch('');
   try {
     const { fixture, sessionId } = await app.start();
-    const open = () => openScreenshotPopup(app.cdp, () => app.action(fixture));
+    const open = () => app.popup(fixture);
     async function capture(popup: Awaited<ReturnType<typeof open>>) {
       await popup.ready('Capture fixture');
       await delay(1050);
@@ -1072,7 +1090,7 @@ test('BT-06, BT-08 and BT-09 attach only a reviewed fixture PNG and export it of
       .toBeGreaterThan(priorEvents);
     const popupStillOpen = (
       await app.cdp.send('Target.getTargets')
-    ).targetInfos.some(({ url }) => url.endsWith('/screenshot.html'));
+    ).targetInfos.some(({ url }) => url.endsWith('/popup.html'));
     if (popupStillOpen) {
       await expect.poll(popup.text).toContain('Screenshot discarded');
       expect(await popup.image()).toBeUndefined();
@@ -1168,11 +1186,14 @@ test('BT-06, BT-08 and BT-09 attach only a reviewed fixture PNG and export it of
     popup = await open();
     await expect.poll(popup.text).toContain('Screenshot attached');
     expect(await popup.image()).toBeUndefined();
+    await popup.ready('Stop recording');
+    await popup.click('Stop recording');
+    await expect.poll(popup.text).toContain('Recording ended (stopped)');
     const openedControls = app.context.waitForEvent('page');
-    await popup.click('Open recording controls');
+    await popup.ready('View reports');
+    await popup.click('View reports');
     await popup.closed();
     const controls = await openedControls;
-    await controls.getByRole('button', { name: 'Stop recording' }).click();
     await expect(
       controls.getByRole('img', { name: 'Approved fixture screenshot' }),
     ).toHaveAttribute('src', png!);

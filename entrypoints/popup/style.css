@@ -1,0 +1,100 @@
+﻿@import '../../components/ui/theme.css';
+
+body {
+  width: 21rem;
+}
+
+.popup > header,
+.popup > footer,
+.recording-controls,
+.screenshot-review {
+  padding: var(--space-3) var(--space-4);
+}
+
+.popup > header,
+.popup > footer {
+  background: var(--surface-raised);
+}
+
+.popup > header {
+  border-bottom: 1px solid var(--border);
+}
+
+.popup > footer,
+.screenshot-review {
+  border-top: 1px solid var(--border);
+}
+
+.recording-controls,
+.screenshot-review {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.recording-controls > .button {
+  margin-top: var(--space-1);
+}
+
+.popup p:not(.recording-state),
+.popup details {
+  font-size: var(--text-small);
+}
+
+.recording-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 650;
+}
+
+.recording-state::before {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--control-border);
+  content: '';
+}
+
+.recording-state[data-active='true']::before {
+  background: var(--accent);
+}
+
+.event-count {
+  margin-inline-start: auto;
+  color: var(--text-muted);
+  font-size: var(--text-small);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.popup summary {
+  cursor: pointer;
+}
+
+.coverage-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.coverage-row dd {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.screenshot-review > .button {
+  justify-self: start;
+}
+
+.screenshot-review .actions {
+  justify-content: end;
+}
+
+.screenshot-review img {
+  display: block;
+  max-width: 100%;
+  max-height: 15rem;
+  height: auto;
+  border: 1px solid var(--border);
+}

@@ -10,7 +10,6 @@ import {
   type EndReason,
 } from '../core/contracts';
 import { Repository, type SessionStatus } from '../storage/repository';
-import { screenshotPopup } from './screenshots';
 
 const leaseKey = 'recordingLease';
 const leaseSchema = z.strictObject({
@@ -140,12 +139,7 @@ export class Sessions {
 
   private async retire(final: SessionStatus | undefined) {
     this.recordingEnded();
-    if (this.lease) {
-      if (!this.lease.ending) await detachCapture(this.lease);
-      await chrome.action
-        .setPopup({ tabId: this.lease.tabId, popup: '' })
-        .catch(() => {});
-    }
+    if (this.lease && !this.lease.ending) await detachCapture(this.lease);
     this.last = final;
     await this.clearLease();
     this.pendingEnd = undefined;
@@ -160,7 +154,7 @@ export class Sessions {
       (await this.finish(failed, 'storage-failure').catch(() => undefined));
     this.fault = final
       ? `${storageMessage} Earlier commits are in local history.`
-      : `${storageMessage} Refresh BugTrace to retry saving earlier commits.`;
+      : `${storageMessage} Reopen BugTrace to retry saving earlier commits.`;
     await this.badge('!');
     return { error: this.fault };
   }
@@ -202,7 +196,6 @@ export class Sessions {
       return;
     }
     if (tab.status === 'loading') return;
-    await this.updatePopup(tab);
     const doc = await inspect(lease.tabId);
     if (!doc || !originOf(doc.origin)) {
       // Chrome can hide the new URL when navigation revokes activeTab.
@@ -341,19 +334,8 @@ export class Sessions {
       await this.badge('!');
       return { unavailable: true };
     }
-    await this.updatePopup(tab);
     await this.badge('ON');
     return { started: true };
-  }
-
-  private async updatePopup(tab: chrome.tabs.Tab) {
-    if (tab.id === undefined) return;
-    await chrome.action
-      .setPopup({
-        tabId: tab.id,
-        popup: tab.url === screenshotFixtureUrl ? screenshotPopup : '',
-      })
-      .catch(() => {});
   }
 
   async screenshotTarget() {
@@ -408,8 +390,13 @@ export class Sessions {
       : { state: result.state };
   }
 
-  async command(command: Command) {
-    await this.recover();
+  async command(
+    command: Exclude<Command, { type: 'start' }>,
+    tab?: chrome.tabs.Tab,
+  ) {
+    // A popup can wake the worker after Chrome has freshly granted activeTab.
+    // Pass its target to recovery so a new document cannot extend an old lease.
+    await this.recover(undefined, !this.ready ? tab?.id : undefined);
     switch (command.type) {
       case 'status': {
         const draft = await this.repository.draft();
@@ -425,7 +412,20 @@ export class Sessions {
         const last =
           this.last ??
           (active ? undefined : await this.repository.finalizedStatus());
-        return { worker: this.worker, active, last, error: this.fault };
+        return {
+          worker: this.worker,
+          active,
+          last,
+          error: this.fault,
+          canStart:
+            tab?.id !== undefined &&
+            !tab.incognito &&
+            Boolean(originOf(tab.url)),
+          canScreenshot:
+            Boolean(active) &&
+            this.lease?.tabId === tab?.id &&
+            tab?.url === screenshotFixtureUrl,
+        };
       }
       case 'stop':
         if (this.lease?.id === command.sessionId)

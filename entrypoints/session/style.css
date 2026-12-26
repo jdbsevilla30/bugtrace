@@ -22,13 +22,6 @@
   letter-spacing: -0.025em;
 }
 
-.recording {
-  display: grid;
-  gap: var(--space-2);
-  padding-block: var(--space-5);
-  border-bottom: 1px solid var(--border);
-}
-
 .section-head {
   display: flex;
   align-items: center;
@@ -37,78 +30,11 @@
   gap: var(--space-2) var(--space-4);
 }
 
-.recording-toolbar {
-  max-width: 42rem;
-}
-
-.recording-toolbar h2 {
-  font-size: var(--text-small);
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.recording-state {
-  display: flex;
-  margin-top: var(--space-1);
-  align-items: center;
-  gap: var(--space-2);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.recording-state::before {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 auto;
-  border: 1px solid var(--control-border);
-  border-radius: 50%;
-  content: '';
-}
-
-.recording-state[data-active='true']::before {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-
-.recording-hint {
-  font-size: var(--text-small);
-}
-
-.recording-details {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  font-size: var(--text-small);
-}
-
-.recording-details .fields {
-  display: flex;
-  flex-wrap: wrap;
-}
-
-.recording-details .fields div {
-  display: flex;
-  gap: var(--space-1);
-}
-
 summary {
   width: fit-content;
   max-width: 100%;
   border-radius: var(--radius);
   cursor: pointer;
-}
-
-.capture-scope summary {
-  padding-block: var(--space-1);
-  color: var(--text-muted);
-  font-size: var(--text-small);
-  font-weight: 550;
-}
-
-.capture-scope p {
-  max-width: 70ch;
-  margin-top: var(--space-1);
-  font-size: var(--text-small);
 }
 
 .workspace {
@@ -153,10 +79,6 @@ summary {
   margin-top: var(--space-1);
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
-}
-
-.report-intro p {
-  max-width: 48ch;
 }
 
 .quiet-action.button {

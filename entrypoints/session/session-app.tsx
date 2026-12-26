@@ -4,7 +4,6 @@ import type { Command, Report } from '@/lib/core/contracts';
 import { reportSchema } from '@/lib/core/contracts';
 import { serializeHtml, serializeJson } from '@/lib/core/report-export';
 import {
-  captureScope,
   coverageFields,
   eventKinds,
   eventRow,
@@ -18,7 +17,6 @@ import {
 import type { SessionStatus } from '@/lib/storage/repository';
 
 type Status = {
-  active?: Omit<SessionStatus, 'state' | 'endReason'>;
   last?: SessionStatus;
   error?: string;
 };
@@ -112,7 +110,7 @@ function Viewer({
       () => {
         if (!cancelled)
           setError(
-            'Could not load this report. Refresh BugTrace to try again.',
+            'Could not load this report. Reload this page to try again.',
           );
       },
     );
@@ -291,14 +289,6 @@ function Viewer({
   );
 }
 
-function recordingLabel(status: Status) {
-  if (status.active)
-    return `Recording · ${status.active.eventCount} saved events`;
-  if (status.last?.endReason)
-    return `Recording ended (${words(status.last.endReason)}) · ${status.last.eventCount} saved events`;
-  return 'No recording is active.';
-}
-
 export function SessionApp() {
   const [status, setStatus] = useState<Status>();
   const [history, setHistory] = useState<Summary[]>();
@@ -306,7 +296,7 @@ export function SessionApp() {
   const [selected, setSelected] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<{
-    action: 'stop' | 'delete' | 'delete-all';
+    action: 'delete' | 'delete-all';
     message: string;
   }>();
   const [notice, setNotice] = useState('');
@@ -334,11 +324,7 @@ export function SessionApp() {
           } satisfies Command);
           if (!cancelled) setStatus(next);
         } catch {
-          if (!cancelled)
-            setStatus({
-              error:
-                'Could not check recording status. Refresh BugTrace to try again.',
-            });
+          // History stays usable if the recording status request fails.
         }
       }
       if (!cancelled) timer = window.setTimeout(() => void refresh(), 1500);
@@ -373,7 +359,7 @@ export function SessionApp() {
       () => {
         if (!cancelled)
           setHistoryError(
-            'Could not read local history. Refresh BugTrace to try again.',
+            'Could not read local history. Reload this page to try again.',
           );
       },
     );
@@ -383,27 +369,21 @@ export function SessionApp() {
   }, [lastId, revision]);
 
   async function change(
-    command: Extract<Command, { type: 'stop' | 'delete' | 'delete-all' }>,
+    command: Extract<Command, { type: 'delete' | 'delete-all' }>,
   ) {
     setBusy(true);
     setActionError(undefined);
     setNotice('');
     try {
-      if (command.type === 'stop') {
-        const final = await send<SessionStatus | null>(command);
-        if (final?.state === 'final') openReport(final.id);
-      } else {
-        const result = await send<{ deleted: boolean }>(command);
-        if (!result?.deleted)
-          throw new Error('Could not delete local reports.');
-        setSelected(undefined);
-        historyHeading.current?.focus();
-        setNotice(
-          command.type === 'delete'
-            ? 'Report deleted.'
-            : 'Local history cleared.',
-        );
-      }
+      const result = await send<{ deleted: boolean }>(command);
+      if (!result?.deleted) throw new Error('Could not delete local reports.');
+      setSelected(undefined);
+      historyHeading.current?.focus();
+      setNotice(
+        command.type === 'delete'
+          ? 'Report deleted.'
+          : 'Local history cleared.',
+      );
     } catch (error) {
       setActionError({
         action: command.type,
@@ -441,79 +421,10 @@ export function SessionApp() {
     <>
       <header className="app-header">
         <div className="layout">
-          <h1>BugTrace</h1>
+          <h1>BugTrace reports</h1>
         </div>
       </header>
       <main className="layout">
-        <section className="recording" aria-labelledby="recording-heading">
-          <div className="section-head recording-toolbar">
-            <div>
-              <h2 id="recording-heading">Recording</h2>
-              <p
-                className="recording-state"
-                role="status"
-                data-active={Boolean(status?.active)}
-              >
-                {status?.error && !status.active
-                  ? 'Recording status unavailable'
-                  : status
-                    ? recordingLabel(status)
-                    : 'Checking recording status…'}
-              </p>
-            </div>
-            <div className="actions">
-              <Button
-                disabled={busy}
-                onClick={() => {
-                  setActionError(undefined);
-                  setRevision((previous) => previous + 1);
-                }}
-              >
-                Refresh
-              </Button>
-              <Button
-                variant="primary"
-                disabled={busy || !status?.active}
-                onClick={() => {
-                  if (status?.active)
-                    void change({ type: 'stop', sessionId: status.active.id });
-                }}
-              >
-                Stop recording
-              </Button>
-            </div>
-          </div>
-          {status?.error && (
-            <p className="feedback" role="alert">
-              {status.error}
-            </p>
-          )}
-          {actionError?.action === 'stop' && (
-            <p className="feedback" role="alert">
-              {actionError.message}
-            </p>
-          )}
-          {status?.active && (
-            <div className="recording-details muted">
-              <p>Started {timestamp(status.active.startedAt)}</p>
-              <Coverage coverage={status.active.coverage} />
-            </div>
-          )}
-          {history &&
-            history.length > 0 &&
-            status &&
-            !status.active &&
-            !status.error && (
-              <p className="recording-hint muted">
-                Start a recording from the BugTrace toolbar action on the page
-                you want to capture.
-              </p>
-            )}
-          <details className="capture-scope">
-            <summary>Capture scope</summary>
-            <p className="muted">{captureScope}</p>
-          </details>
-        </section>
         <div className="workspace">
           <section className="history" aria-labelledby="history-heading">
             <h2 id="history-heading" ref={historyHeading} tabIndex={-1}>
@@ -600,28 +511,7 @@ export function SessionApp() {
                 }
               />
             </div>
-          ) : (
-            history?.length === 0 &&
-            !historyError &&
-            status &&
-            !status.error && (
-              <section
-                className="report report-intro"
-                aria-labelledby="report-heading"
-              >
-                <h2 id="report-heading">
-                  {status.active
-                    ? 'Your recording is in progress'
-                    : 'Make your first recording'}
-                </h2>
-                <p className="muted">
-                  {status.active
-                    ? 'Reproduce the issue in the recorded tab, then stop recording to review and export the report.'
-                    : 'Open the page you want to record, then click BugTrace in the Chrome Extensions menu. Reproduce the issue and return here to stop.'}
-                </p>
-              </section>
-            )
-          )}
+          ) : null}
         </div>
       </main>
     </>

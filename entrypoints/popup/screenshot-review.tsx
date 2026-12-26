@@ -1,17 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import { Button } from '@/components/ui/button';
 import type { ScreenshotCommand, ScreenshotUpdate } from '@/lib/core/contracts';
-import '@/components/ui/theme.css';
-import './style.css';
 
-function Screenshot() {
+export function ScreenshotReview() {
   const connection = useRef<chrome.runtime.Port>(null);
   const reviewing = useRef(false);
   const requested = useRef(false);
   const captureButton = useRef<HTMLButtonElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
-  const controlsButton = useRef<HTMLButtonElement>(null);
   const [ready, setReady] = useState(false);
   const [attached, setAttached] = useState(false);
   const [pending, setPending] = useState<ScreenshotCommand['type']>();
@@ -30,7 +26,7 @@ function Screenshot() {
       setFailed(true);
       setPreview(undefined);
       setReady(false);
-      setStatus('Reopen BugTrace to start a new review.');
+      setStatus('Reopen BugTrace to review a new screenshot.');
     }
     function onUpdate(update: ScreenshotUpdate) {
       setPending(undefined);
@@ -106,7 +102,7 @@ function Screenshot() {
   useEffect(() => {
     if (!requested.current || pending) return;
     if (preview) attachButton.current?.focus();
-    else (captureButton.current ?? controlsButton.current)?.focus();
+    else captureButton.current?.focus();
   }, [preview, attached, pending, ready]);
 
   function request(command: ScreenshotCommand) {
@@ -130,87 +126,61 @@ function Screenshot() {
       setPending(undefined);
       setFailed(true);
       setReady(false);
-      setStatus('Reopen BugTrace to start a new review.');
+      setStatus('Reopen BugTrace to review a new screenshot.');
     }
   }
 
   return (
-    <main className="screenshot-popup">
-      <header>
-        <h1>BugTrace screenshot</h1>
-      </header>
-      <section className="screenshot-content" aria-label="Screenshot review">
-        {status && (
-          <p
-            className={failed || attached ? 'feedback' : 'muted'}
-            role={failed ? 'alert' : 'status'}
-          >
-            {status}
-          </p>
-        )}
-        {preview ? (
-          <>
-            <img src={preview.png} alt="Fixture viewport preview" />
-            <div className="actions">
-              <Button onClick={() => request({ type: 'discard' })}>
-                Discard
-              </Button>
-              <Button
-                ref={attachButton}
-                variant="primary"
-                onClick={(event) => {
-                  if (event.isTrusted)
-                    request({
-                      type: 'confirm',
-                      candidateId: preview.candidateId,
-                    });
-                }}
-              >
-                Attach screenshot
-              </Button>
-            </div>
-          </>
-        ) : (
-          ready &&
-          !attached &&
-          (!pending || pending === 'capture') && (
-            <>
-              <p>
-                Clear secrets from the BugTrace fixture before capturing its
-                visible area.
-              </p>
-              <Button
-                ref={captureButton}
-                disabled={Boolean(pending)}
-                variant="primary"
-                onClick={(event) => {
-                  if (event.isTrusted) request({ type: 'capture' });
-                }}
-              >
-                Capture fixture
-              </Button>
-            </>
-          )
-        )}
-      </section>
-      <footer>
-        <Button
-          ref={controlsButton}
-          onClick={() => {
-            void chrome.tabs
-              .create({ url: chrome.runtime.getURL('session.html') })
-              .then(() => window.close())
-              .catch(() => {
-                setFailed(true);
-                setStatus('Could not open recording controls. Try again.');
-              });
-          }}
+    <section className="screenshot-review" aria-label="Screenshot review">
+      {status && (
+        <p
+          className={failed || attached ? 'feedback' : 'muted'}
+          role={failed ? 'alert' : 'status'}
         >
-          Open recording controls
-        </Button>
-      </footer>
-    </main>
+          {status}
+        </p>
+      )}
+      {preview ? (
+        <>
+          <img src={preview.png} alt="Fixture viewport preview" />
+          <div className="actions">
+            <Button onClick={() => request({ type: 'discard' })}>
+              Discard
+            </Button>
+            <Button
+              ref={attachButton}
+              variant="primary"
+              onClick={(event) => {
+                if (event.isTrusted)
+                  request({
+                    type: 'confirm',
+                    candidateId: preview.candidateId,
+                  });
+              }}
+            >
+              Attach screenshot
+            </Button>
+          </div>
+        </>
+      ) : (
+        ready &&
+        !attached &&
+        (!pending || pending === 'capture') && (
+          <>
+            <p>Clear sensitive content before capturing the fixture.</p>
+            <Button
+              ref={captureButton}
+              disabled={Boolean(pending)}
+              variant="primary"
+              onClick={(event) => {
+                if (event.isTrusted) request({ type: 'capture' });
+              }}
+            >
+              Capture fixture
+            </Button>
+          </>
+        )
+      )}
+    </section>
   );
 }
-
-createRoot(document.getElementById('root')!).render(<Screenshot />);

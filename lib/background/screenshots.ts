@@ -29,7 +29,7 @@ type Candidate = {
   timer?: ReturnType<typeof setTimeout>;
 };
 
-export const screenshotPopup = 'screenshot.html';
+const screenshotPopup = 'popup.html';
 
 export class Screenshots {
   private current?: Candidate;

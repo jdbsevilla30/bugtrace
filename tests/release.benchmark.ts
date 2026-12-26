@@ -4,7 +4,7 @@ import { cpus, platform, release } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { limits, reportSchema, type BridgeBatch } from '../lib/core/contracts';
-import { fixtureUrl, launch, openScreenshotPopup } from './session-harness';
+import { fixtureUrl, launch } from './session-harness';
 
 const viewport = { width: 1280, height: 900 };
 const seed = 0x5eed2026;
@@ -187,7 +187,7 @@ async function recordingRun(
     else {
       expect(queueHighWater).toBe(limits.pending);
       expect(report.coverage.overflow).toBeGreaterThan(0);
-      await app.action(fixture);
+      await app.startRecording(fixture);
       await expect
         .poll(app.status)
         .toMatchObject({ active: { eventCount: 0 } });
@@ -284,7 +284,7 @@ async function nearLimitReport(app: App) {
     }
     expect((await app.status()).active.eventCount).toBe(total);
 
-    const popup = await openScreenshotPopup(app.cdp, () => app.action(fixture));
+    const popup = await app.popup(fixture);
     await popup.ready('Capture fixture');
     await popup.click('Capture fixture');
     await popup.ready('Attach screenshot');

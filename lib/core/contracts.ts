@@ -252,6 +252,7 @@ export type ScreenshotUpdate =
 
 export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('status') }),
+  z.strictObject({ type: z.literal('start') }),
   z.strictObject({ type: z.literal('stop'), sessionId: id }),
   z.strictObject({ type: z.literal('history') }),
   z.strictObject({ type: z.literal('report'), sessionId: id }),

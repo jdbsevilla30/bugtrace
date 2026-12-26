@@ -175,6 +175,42 @@ for (const phase of ['feasibility', 'session'] as const) {
       const tab = targetInfos.find((target) => target.url === fixtureUrl);
       if (!tab) throw new Error('Fixture tab target unavailable.');
       await send('Extensions.triggerAction', { id, targetId: tab.targetId });
+      if (phase === 'session') {
+        const popupUrl = `chrome-extension://${id}/popup.html`;
+        const findPopup = async () =>
+          (await send('Target.getTargets')).targetInfos.find(
+            ({ url }) => url === popupUrl,
+          );
+        await expect.poll(findPopup).toBeDefined();
+        const popup = (await findPopup())!;
+        const popupSession = await attachToPage(popup.targetId);
+        const startButton = async () =>
+          (
+            await evaluate(
+              `(() => {
+              const button = [...document.querySelectorAll('button')].find(
+                button => button.textContent === 'Start recording' && !button.disabled
+              );
+              if (!button) return;
+              const { x, y, width, height } = button.getBoundingClientRect();
+              return { x: x + width / 2, y: y + height / 2 };
+            })()`,
+              popupSession,
+            )
+          ).result.value as { x: number; y: number } | undefined;
+        await expect.poll(startButton).toBeDefined();
+        const point = (await startButton())!;
+        for (const type of ['mousePressed', 'mouseReleased'] as const)
+          await pipe(popupSession)('Input.dispatchMouseEvent', {
+            type,
+            ...point,
+            button: 'left',
+            clickCount: 1,
+          });
+        await expect.poll(status).toMatchObject({ active: { eventCount: 0 } });
+        await send('Target.closeTarget', { targetId: popup.targetId });
+        await expect.poll(findPopup).toBeUndefined();
+      }
       await expect
         .poll(status)
         .toMatchObject(
@@ -183,7 +219,7 @@ for (const phase of ['feasibility', 'session'] as const) {
             : { active: true, counts: { start: 1 } },
         );
       const before = await status();
-      // The controls poll status while visible. Close them so the fixture is
+      // The extension pages poll while visible. Close them so the fixture is
       // the only page that can send a message during the idle interval.
       expect(
         await send('Target.closeTarget', { targetId: ui.targetId }),

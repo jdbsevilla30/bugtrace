@@ -4,7 +4,23 @@ import { commandSchema, parseBatch } from '@/lib/core/contracts';
 
 export default defineBackground(() => {
   const sessions = new Sessions(undefined, () => screenshots.invalidate());
-  const controls = chrome.runtime.getURL('session.html');
+  const reports = chrome.runtime.getURL('session.html');
+  const popup = chrome.runtime.getURL('popup.html');
+
+  async function popupTab(sender: chrome.runtime.MessageSender) {
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: ['POPUP'],
+      documentUrls: [popup],
+      documentIds: sender.documentId ? [sender.documentId] : undefined,
+      frameIds: [0],
+    });
+    if (contexts.length !== 1) return;
+    const [tab] = await chrome.tabs.query({
+      active: true,
+      lastFocusedWindow: true,
+    });
+    return tab;
+  }
   let ingestPending = false;
   const tabUpdates = new Map<number, boolean>();
 
@@ -35,13 +51,6 @@ export default defineBackground(() => {
   chrome.tabs.onDetached.addListener(() => screenshots.invalidate());
   chrome.windows.onFocusChanged.addListener(() => screenshots.invalidate());
   chrome.windows.onBoundsChanged.addListener(() => screenshots.invalidate());
-
-  chrome.action.onClicked.addListener((tab) => {
-    void run(() => sessions.start(tab)).then((result) => {
-      if ('existing' in result || 'unavailable' in result || 'error' in result)
-        void chrome.tabs.create({ url: controls }).catch(() => {});
-    });
-  });
 
   chrome.tabs.onUpdated.addListener((tabId, change) => {
     if (
@@ -93,11 +102,31 @@ export default defineBackground(() => {
   chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
     if (sender.id !== chrome.runtime.id) return;
     if (screenshots.changed(message, sender)) return;
-    if (sender.url === controls && sender.frameId === 0) {
-      const command = commandSchema.safeParse(message);
-      if (!command.success) return;
-      if (command.data.type === 'stop') screenshots.invalidate();
-      void run(() => sessions.command(command.data)).then(reply);
+    const fromPopup =
+      sender.url === popup &&
+      !sender.tab &&
+      (sender.frameId === undefined || sender.frameId === 0);
+    if (fromPopup || (sender.url === reports && sender.frameId === 0)) {
+      const parsed = commandSchema.safeParse(message);
+      if (!parsed.success) return;
+      const command = parsed.data;
+      if (command.type === 'start') {
+        if (!fromPopup) return;
+        void popupTab(sender)
+          .then((tab) =>
+            tab ? run(() => sessions.start(tab)) : { unavailable: true },
+          )
+          .then(reply, () => reply({ unavailable: true }));
+        return true;
+      }
+      if (command.type === 'stop') screenshots.invalidate();
+      const tab =
+        command.type === 'status' && fromPopup
+          ? popupTab(sender).catch(() => undefined)
+          : undefined;
+      void Promise.resolve(tab)
+        .then((target) => run(() => sessions.command(command, target)))
+        .then(reply);
       return true;
     }
     if (!sessions.accepts(sender)) {
