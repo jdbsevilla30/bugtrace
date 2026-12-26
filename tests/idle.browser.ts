@@ -130,17 +130,15 @@ for (const phase of ['feasibility', 'session'] as const) {
       const fixtureUrl = fixtureOrigin + fixturePath;
       const ui = await send('Target.createTarget', { url: uiUrl });
       const fixture = await send('Target.createTarget', { url: fixtureUrl });
-      const { sessionId: uiSession } = await send('Target.attachToTarget', {
-        targetId: ui.targetId,
-        flatten: true,
-      });
-      const { sessionId: fixtureSession } = await send(
-        'Target.attachToTarget',
-        {
-          targetId: fixture.targetId,
+      async function attachToPage(targetId: string) {
+        const { sessionId } = await send('Target.attachToTarget', {
+          targetId,
           flatten: true,
-        },
-      );
+        });
+        return sessionId;
+      }
+      let uiSession = await attachToPage(ui.targetId);
+      const fixtureSession = await attachToPage(fixture.targetId);
 
       function evaluate(expression: string, sessionId: string) {
         return pipe(sessionId)('Runtime.evaluate', {
@@ -185,6 +183,11 @@ for (const phase of ['feasibility', 'session'] as const) {
             : { active: true, counts: { start: 1 } },
         );
       const before = await status();
+      // The controls poll status while visible. Close them so the fixture is
+      // the only page that can send a message during the idle interval.
+      expect(
+        await send('Target.closeTarget', { targetId: ui.targetId }),
+      ).toMatchObject({ success: true });
 
       // Inspect targets from the browser without attaching a debugger to the worker.
       const workerUrl = `chrome-extension://${id}/background.js`;
@@ -202,6 +205,11 @@ for (const phase of ['feasibility', 'session'] as const) {
       await evaluate("console.log('synthetic-wake')", fixtureSession);
       // Observe the page-triggered wake before asking the worker for status.
       await expect.poll(workerRunning).toBe(true);
+      const reopened = await send('Target.createTarget', {
+        url: uiUrl,
+        background: true,
+      });
+      uiSession = await attachToPage(reopened.targetId);
       await expect.poll(status).toMatchObject(
         phase === 'session'
           ? {
