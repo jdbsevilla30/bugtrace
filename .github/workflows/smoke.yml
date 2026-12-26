@@ -1,4 +1,4 @@
-name: Phase 0 smoke
+name: BugTrace smoke
 on: [pull_request, workflow_dispatch]
 
 jobs:

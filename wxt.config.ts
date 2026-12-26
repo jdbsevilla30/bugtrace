@@ -5,12 +5,11 @@ export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   vite: () => ({ plugins: [tailwindcss()] }),
   manifest: {
-    name: 'BugTrace Feasibility',
-    description:
-      'Runs browser feasibility checks against the local BugTrace fixture.',
+    name: 'BugTrace',
+    description: 'Records local diagnostic sessions.',
     incognito: 'not_allowed',
     permissions: ['activeTab', 'scripting', 'storage', 'webRequest'],
-    action: { default_title: 'Start BugTrace fixture probe' },
+    action: { default_title: 'Start BugTrace recording' },
     commands: {
       _execute_action: { suggested_key: { default: 'Ctrl+Shift+Y' } },
     },

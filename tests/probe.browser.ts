@@ -17,7 +17,7 @@ function networkCounts(status: Status) {
 
 test('probes the MV3 build with a temporary action grant', async () => {
   const build = resolve(
-    process.env.BUGTRACE_PROBE_BUILD ?? '.output/chrome-mv3',
+    process.env.BUGTRACE_PROBE_BUILD ?? '.output/feasibility/chrome-mv3',
   );
   const stable = process.env.BUGTRACE_CHROME_STABLE === '1';
   const context = await chromium.launchPersistentContext('', {

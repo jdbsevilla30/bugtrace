@@ -15,11 +15,12 @@
     "postinstall": "wxt prepare",
     "dev": "wxt -b chrome",
     "build": "wxt build -b chrome",
+    "build:feasibility": "wxt build -b chrome --config wxt.feasibility.config.ts",
     "format:check": "prettier --check .",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:browser": "playwright test",
+    "test:browser": "npm run build:feasibility && playwright test",
     "fixture": "node fixtures/server.mjs"
   },
   "dependencies": {

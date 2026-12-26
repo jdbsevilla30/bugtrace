@@ -30,8 +30,8 @@ Chrome supports a narrow runtime grant in the tested setup, but the opt-in did n
 
 ## Reproduce
 
-Run `npm ci`, `npm run build`, `node scripts/check-manifest.mjs`, `npx playwright install chromium` and `npm run test:browser`. The smoke suite reports the recorded network gap, and setting `BUGTRACE_REQUIRE_NETWORK=1` makes missing network outcomes a test failure.
+Run `npm ci`, `npm run build`, `node scripts/check-manifest.mjs`, `npx playwright install chromium` and `npm run test:browser`. The browser command builds the feasibility extension separately at `.output/feasibility/chrome-mv3`. Its smoke test reports the recorded network gap, and setting `BUGTRACE_REQUIRE_NETWORK=1` makes missing network outcomes a test failure.
 
-For headed Chrome Stable on Windows, set `BUGTRACE_CHROME_STABLE=1` and `BUGTRACE_CHROME_EXE` to the installed executable before running the browser suite. Both browser paths use isolated test profiles. To inspect the fixture locally, run `npm run fixture`, load `.output/chrome-mv3` unpacked, open `http://127.0.0.1:43117/bugtrace-fixture` and invoke the extension action. A second invocation opens the fixture probe controls.
+For headed Chrome Stable on Windows, set `BUGTRACE_CHROME_STABLE=1` and `BUGTRACE_CHROME_EXE` to the installed executable before running the browser suite. Both browser paths use isolated test profiles. To inspect the fixture locally, run `npm run build:feasibility` and `npm run fixture`, load `.output/feasibility/chrome-mv3` unpacked, open `http://127.0.0.1:43117/bugtrace-fixture` and invoke the extension action. A second invocation opens the fixture probe controls.
 
 The pull-request workflow runs the same build, manifest and smoke checks. Hosted GitHub Actions execution awaits a repository remote and a workflow run.
