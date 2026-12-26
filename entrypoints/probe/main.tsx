@@ -40,10 +40,9 @@ function Probe() {
 
   async function run(command: 'capture' | 'review' | 'discard' | 'stop') {
     setBusy(true);
-    setPreview(undefined);
     try {
       const response = await chrome.runtime.sendMessage(command);
-      if (response.png) setPreview(response.png);
+      setPreview(response.png);
       if (response.error) setStatus(response.error);
       if (response.reviewed !== undefined)
         setStatus(

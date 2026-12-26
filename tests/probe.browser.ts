@@ -124,9 +124,15 @@ test('probes the MV3 build with a temporary action grant', async () => {
     });
 
     await test.step('review a clean screenshot and refuse changed or sensitive targets', async () => {
-      const candidate = await send<{ png?: string; error?: string }>('capture');
-      expect(candidate.error).toBeUndefined();
-      expect(candidate.png?.startsWith('data:image/png;base64,')).toBe(true);
+      await ui.reload();
+      const capture = ui.getByRole('button', { name: 'Capture fixture' });
+      // Invoke the extension UI without moving browser focus away from the fixture.
+      await capture.evaluate((button: HTMLButtonElement) => button.click());
+      const preview = ui.getByRole('img', {
+        name: 'Captured fixture viewport',
+      });
+      await expect(preview).toHaveAttribute('src', /^data:image\/png;base64,/);
+      const png = await preview.getAttribute('src');
       const sample = await fixture.locator('#marker').evaluate((marker) => {
         const { x, y, width, height } = marker.getBoundingClientRect();
         return {
@@ -146,10 +152,16 @@ test('probes the MV3 build with a temporary action grant', async () => {
           image.close();
           return Array.from(canvas.getImageData(0, 0, 1, 1).data);
         },
-        { png: candidate.png, point: sample },
+        { png, point: sample },
       );
       expect(sampledColor).toEqual([33, 165, 102, 255]);
-      expect(await send('review')).toEqual({ reviewed: true });
+      await ui
+        .getByRole('button', { name: 'Confirm review' })
+        .evaluate((button: HTMLButtonElement) => button.click());
+      await expect(ui.getByRole('status')).toHaveText(
+        'Fixture image reviewed.',
+      );
+      await expect(preview).toHaveCount(0);
 
       await delay(1050);
       expect(await send('capture')).toHaveProperty('png');
